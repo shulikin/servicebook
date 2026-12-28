@@ -1,0 +1,57 @@
+// Роли и пользователи.
+// Ремонтник — телефон (наряды, материалы, работы, ТО). Бухгалтер — ПК (счета, авансы, оплаты).
+// Администратор — пользователи и роли. Владелец (ownerEmail) всегда имеет все роли.
+import 'package:flutter/material.dart';
+
+import 'repo.dart';
+import 'settings.dart';
+
+enum Role { repair, accountant, admin }
+
+const ownerEmail = 'alex@shulikin.com';
+
+const roleNames = {Role.repair: 'Ремонтник', Role.accountant: 'Бухгалтер', Role.admin: 'Администратор'};
+
+const roleColors = {
+  Role.repair: Color(0xFF1565C0),
+  Role.accountant: Color(0xFF2E7D32),
+  Role.admin: Color(0xFF546E7A),
+};
+
+const roleIcons = {
+  Role.repair: Icons.build_outlined,
+  Role.accountant: Icons.account_balance_outlined,
+  Role.admin: Icons.admin_panel_settings_outlined,
+};
+
+/// Показывать ли деньги (счета, оплаты, баланс) в экранах телефона.
+/// Телефон — рабочее место ремонтника: всегда false.
+bool showMoney = false;
+
+Role? roleByName(String? s) => Role.values.where((r) => r.name == s).firstOrNull;
+
+String normEmail(String? e) => (e ?? '').trim().toLowerCase();
+
+/// Роли пользователя по почте. Владелец — всё; отключённый или неизвестный — ничего.
+Future<Set<Role>> rolesFor(String? email) async {
+  final e = normEmail(email);
+  if (e == ownerEmail) return Role.values.toSet();
+  if (e.isEmpty) return {};
+  final u = await Repo.user(e);
+  if (u == null || u['active'] == false) return {};
+  return (u['roles'] as List? ?? []).map((r) => roleByName(r as String?)).whereType<Role>().toSet();
+}
+
+/// То же, но без связи берём последние известные роли с этого устройства.
+Future<Set<Role>> rolesCached(String? email) async {
+  final e = normEmail(email);
+  if (e == ownerEmail) return Role.values.toSet();
+  final s = Settings.instance;
+  try {
+    final r = await rolesFor(e).timeout(const Duration(seconds: 8));
+    s.setCachedRoles(e, [for (final x in r) x.name]);
+    return r;
+  } catch (_) {
+    return s.cachedRoles(e).map(roleByName).whereType<Role>().toSet();
+  }
+}

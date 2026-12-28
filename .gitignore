@@ -1,0 +1,17 @@
+.dart_tool/
+build/
+android/
+ios/
+linux/
+macos/
+windows/
+web/
+.idea/
+*.iml
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+lib/firebase_options.dart
+.firebase/
+firebase-debug.log
+test_report.txt

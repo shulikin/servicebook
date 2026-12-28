@@ -1,0 +1,171 @@
+// Разделы администратора: пользователи и роли, реквизиты.
+import 'package:flutter/material.dart';
+
+import '../repo.dart';
+import '../roles.dart';
+import '../settings.dart';
+import '../widgets.dart';
+import 'common.dart';
+
+class UsersPage extends StatefulWidget {
+  const UsersPage({super.key});
+  @override
+  State<UsersPage> createState() => _UsersPageState();
+}
+
+class _UsersPageState extends State<UsersPage> {
+  late Future<List<Rec>> _users = Repo.users();
+
+  void _reload() => setState(() => _users = Repo.users());
+
+  Future<void> _edit(Rec? u) async {
+    final email = TextEditingController(text: u?['email'] as String? ?? '');
+    final name = TextEditingController(text: u?['name'] as String? ?? '');
+    final roles = <String>{...List<String>.from(u?['roles'] as List? ?? [])};
+    var active = u?['active'] != false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(u == null ? 'Новый пользователь' : 'Пользователь'),
+          content: SizedBox(
+            width: 440,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TextField(
+                controller: email,
+                enabled: u == null,
+                decoration: const InputDecoration(labelText: 'Почта (ей входят в программу)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(controller: name, decoration: const InputDecoration(labelText: 'Имя')),
+              const DlgTitle('Роли'),
+              for (final r in Role.values)
+                CheckboxListTile(
+                  dense: true,
+                  value: roles.contains(r.name),
+                  onChanged: (v) => setD(() => v == true ? roles.add(r.name) : roles.remove(r.name)),
+                  secondary: Icon(roleIcons[r], color: roleColors[r]),
+                  title: Text(roleNames[r]!),
+                ),
+              SwitchListTile(
+                value: active,
+                onChanged: (v) => setD(() => active = v),
+                title: const Text('Доступ открыт'),
+              ),
+              const SizedBox(height: 8),
+              const Text('Человек входит с этой почтой: в приложении — «Создать учётную запись», '
+                  'дальше — свой пароль.'),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final e = normEmail(email.text);
+    if (!e.contains('@')) {
+      if (mounted) toast(context, 'Нужна почта');
+      return;
+    }
+    await Repo.saveUser(e, roles: roles.toList(), active: active, name: name.text.trim().isEmpty ? null : name.text.trim());
+    Repo.logChange('user', e,
+        'Пользователь $e: ${roles.map((r) => roleNames[roleByName(r)] ?? r).join(', ')}${active ? '' : ' (отключён)'}');
+    _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Rec>>(
+      future: _users,
+      builder: (context, snap) {
+        final list = snap.data ?? const <Rec>[];
+        return ListView(children: [
+          PageHead(title: 'Пользователи', actions: [
+            FilledButton.icon(onPressed: () => _edit(null), icon: const Icon(Icons.person_add_alt), label: const Text('Добавить')),
+          ]),
+          const PageNote('$ownerEmail — владелец: все роли всегда, изменить нельзя.'),
+          if (snap.hasError) PageNote('Не удалось прочитать: ${snap.error}'),
+          TableBox(
+            empty: snap.hasData ? 'Других пользователей пока нет' : 'Загрузка…',
+            columns: const [
+              DataColumn(label: Text('Почта')),
+              DataColumn(label: Text('Имя')),
+              DataColumn(label: Text('Роли')),
+              DataColumn(label: Text('Доступ')),
+            ],
+            rows: [
+              for (final u in list.where((u) => u['email'] != ownerEmail))
+                DataRow(onSelectChanged: (_) => _edit(u), cells: [
+                  DataCell(Text('${u['email'] ?? u['id']}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                  DataCell(Text('${u['name'] ?? ''}')),
+                  DataCell(Wrap(spacing: 6, children: [
+                    for (final r in List<String>.from(u['roles'] as List? ?? []).map(roleByName).whereType<Role>())
+                      Chip(
+                        avatar: Icon(roleIcons[r], size: 16, color: roleColors[r]),
+                        label: Text(roleNames[r]!),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                  ])),
+                  DataCell(Icon(u['active'] == false ? Icons.block : Icons.check_circle_outline,
+                      color: u['active'] == false ? Theme.of(context).colorScheme.error : const Color(0xFF2E7D32))),
+                ]),
+            ],
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+/// Реквизиты в документах — общие для телефона и ПК.
+class RequisitesPage extends StatefulWidget {
+  const RequisitesPage({super.key});
+  @override
+  State<RequisitesPage> createState() => _RequisitesPageState();
+}
+
+class _RequisitesPageState extends State<RequisitesPage> {
+  final s = Settings.instance;
+  late final _ka = TextEditingController(text: s.requisitesKa);
+  late final _en = TextEditingController(text: s.requisitesEn);
+  late final _ru = TextEditingController(text: s.requisitesRu);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget box(String label, TextEditingController c) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+          child: SizedBox(
+            width: 640,
+            child: TextField(
+              controller: c,
+              minLines: 4,
+              maxLines: 10,
+              decoration: InputDecoration(labelText: label, alignLabelWithHint: true),
+            ),
+          ),
+        );
+    return ListView(children: [
+      PageHead(title: 'Реквизиты', actions: [
+        FilledButton.icon(
+          onPressed: () {
+            s.requisitesKa = _ka.text;
+            s.requisitesEn = _en.text;
+            s.requisitesRu = _ru.text;
+            Repo.pushRequisites();
+            Repo.logChange('config', 'requisites', 'Реквизиты изменены');
+            toast(context, 'Сохранено — телефон получит их при следующей синхронизации');
+          },
+          icon: const Icon(Icons.save_outlined),
+          label: const Text('Сохранить'),
+        ),
+      ]),
+      const PageNote('Печатаются в счетах: банк, IBAN, ИП. Обязательно — оплата только безналом.'),
+      box('Реквизиты (ქართული)', _ka),
+      box('Реквизиты (English)', _en),
+      box('Реквизиты (Русский)', _ru),
+    ]);
+  }
+}

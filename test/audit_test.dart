@@ -1,0 +1,345 @@
+// Версия для ПК: сверка счетов и взаиморасчётов, журнал, выгрузка в Excel, экраны.
+import 'package:excel/excel.dart' show Excel;
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:servicebook/audit.dart';
+import 'package:servicebook/pc/export.dart';
+import 'package:servicebook/pc/pc_app.dart';
+import 'package:servicebook/repo.dart';
+import 'package:servicebook/roles.dart';
+
+import 'helpers.dart';
+
+Future<(String, String)> closedOrder(String cust, double price) async {
+  final o = await makeOrder(cust);
+  await addLine(o, {'kind': 'work', 'description': 'Ремонт', 'qty': 1, 'price': price, 'done': true});
+  await Repo.closeOrder(o);
+  await settle();
+  return (o, cust);
+}
+
+Future<String> invoiceFor(String cust, List<String> orders) async {
+  final inv = Repo.createInvoice(cust);
+  await settle();
+  for (final o in orders) {
+    await Repo.linkOrder(inv, o);
+    await settle();
+  }
+  return inv;
+}
+
+List<String> texts(List<Issue> l) => l.map((i) => i.text).toList();
+
+void main() {
+  setUpAll(initTestEnv);
+  setUp(freshDb);
+
+  test('чистая база — замечаний нет', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o, _) = await closedOrder(c, 100);
+    await invoiceFor(c, [o]);
+    final a = auditInvoices(await AccData.load());
+    expect(a, hasLength(1));
+    expect(a.single.hasProblems, isFalse, reason: texts(a.single.issues).join('; '));
+    expect(a.single.total, 100);
+  });
+
+  test('дубль счёта: лишний — красный, основной — жёлтый', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o, _) = await closedOrder(c, 100);
+    final first = await invoiceFor(c, [o]);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final second = await invoiceFor(c, [o]);
+    final a = {for (final x in auditInvoices(await AccData.load())) x.id: x};
+    expect(a[second]!.worst, Sev.bad);
+    expect(texts(a[second]!.issues).first, startsWith('Дубль счёта'));
+    expect(a[first]!.worst, Sev.warn);
+  });
+
+  test('основным считается оплаченный счёт', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o, _) = await closedOrder(c, 100);
+    final first = await invoiceFor(c, [o]);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final second = await invoiceFor(c, [o]);
+    Repo.addPayment(c, 100, 'bank', invoiceId: second);
+    await settle();
+    final a = {for (final x in auditInvoices(await AccData.load())) x.id: x};
+    expect(a[first]!.worst, Sev.bad);
+    expect(a[second]!.worst, Sev.warn);
+  });
+
+  test('наряд в двух разных счетах', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o1, _) = await closedOrder(c, 100);
+    final (o2, _) = await closedOrder(c, 50);
+    final i1 = await invoiceFor(c, [o1]);
+    final i2 = await invoiceFor(c, [o1, o2]);
+    final a = {for (final x in auditInvoices(await AccData.load())) x.id: x};
+    expect(texts(a[i1]!.issues).any((t) => t.contains('также в счёте')), isTrue);
+    expect(texts(a[i2]!.issues).any((t) => t.contains('также в счёте')), isTrue);
+  });
+
+  test('пустой счёт, удалённый заказчик, удалённый наряд', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final empty = await invoiceFor(c, []);
+    final (c2, _) = await makeCustomer('Бета');
+    final (o2, _) = await closedOrder(c2, 70);
+    final inv2 = await invoiceFor(c2, [o2]);
+    await Repo.col('customers').doc(c2).update({'deleted': true});
+    await Repo.col('orders').doc(o2).update({'deleted': true});
+    final a = {for (final x in auditInvoices(await AccData.load())) x.id: x};
+    expect(texts(a[empty]!.issues), contains('Пустой счёт: нет нарядов и строк'));
+    expect(texts(a[inv2]!.issues), contains('Заказчик удалён'));
+    expect(texts(a[inv2]!.issues).any((t) => t.contains('удалён, а в счёте остался')), isTrue);
+  });
+
+  test('сумма в счёте не совпадает с нарядом', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o, _) = await closedOrder(c, 100);
+    final inv = await invoiceFor(c, [o]);
+    await Repo.col('orders').doc(o).update({'total': 120});
+    final a = auditInvoices(await AccData.load()).firstWhere((x) => x.id == inv);
+    expect(a.worst, Sev.warn);
+    expect(texts(a.issues.where((i) => i.sev != Sev.info).toList()).single, contains('в наряде'));
+  });
+
+  test('удалённый счёт виден отдельно и возвращается', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o, _) = await closedOrder(c, 100);
+    final inv = await invoiceFor(c, [o]);
+    Repo.deleteInvoice(inv);
+    await settle();
+    var a = auditInvoices(await AccData.load()).single;
+    expect(a.deleted, isTrue);
+    expect(a.issues, isEmpty);
+    Repo.restoreInvoice(inv);
+    await settle();
+    a = auditInvoices(await AccData.load()).single;
+    expect(a.deleted, isFalse);
+  });
+
+  test('взаиморасчёты: начислено, оплачено, баланс', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    await closedOrder(c, 100);
+    await closedOrder(c, 50);
+    Repo.addPayment(c, 120, 'bank');
+    await settle();
+    final ca = auditCustomers(await AccData.load()).single;
+    expect(ca.charged, 150);
+    expect(ca.paid, 120);
+    expect(ca.balance, -30);
+    expect(ca.hasProblems, isFalse, reason: texts(ca.issues).join('; '));
+  });
+
+  test('двойное начисление и поступление по удалённому счёту', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o, _) = await closedOrder(c, 100);
+    await Repo.col('ledger').add({
+      'customerId': c, 'date': nowIso(), 'amount': -100, 'kind': 'charge', 'orderId': o, 'deleted': false,
+    });
+    final inv = await invoiceFor(c, [o]);
+    Repo.addPayment(c, 100, 'bank', invoiceId: inv);
+    await settle();
+    Repo.deleteInvoice(inv);
+    await settle();
+    final t = texts(auditCustomers(await AccData.load()).single.issues);
+    expect(t.any((x) => x.startsWith('Двойное начисление')), isTrue);
+    expect(t.any((x) => x.contains('по удалённому счёту')), isTrue);
+  });
+
+  test('журнал за месяц и выгрузка в Excel', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final (o, _) = await closedOrder(c, 100);
+    await invoiceFor(c, [o]);
+    Repo.addPayment(c, 100, 'cash');
+    await settle();
+    final d = await AccData.load();
+    final n = DateTime.now();
+    final m = monthDocs(d, n.year, n.month);
+    expect(m.orders, hasLength(1));
+    expect(m.invoices, hasLength(1));
+    expect(m.payments, hasLength(1));
+    final bytes = buildMonthXlsx(d, n.year, n.month);
+    expect(bytes, isNotEmpty);
+    final book = Excel.decodeBytes(bytes);
+    expect(book.tables.keys, containsAll(['Наряды', 'Счета', 'Поступления', 'Взаиморасчёты']));
+    expect(book.tables['Наряды']!.maxRows, 3); // заголовок, наряд, итого
+  });
+
+  Future<void> pumpPc(WidgetTester t) async {
+    t.view.physicalSize = const Size(1366, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const MaterialApp(home: PcRoot(signOut: false, roles: {Role.accountant, Role.admin})));
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump();
+    }
+  }
+
+  group('Авансы, промежуточные и итоговые счета', () {
+    test('аванс по открытому наряду зачитывается в итоговом счёте', () async {
+      final (c, _) = await makeCustomer('Альфа');
+      final o = await makeOrder(c);
+      await addLine(o, {'kind': 'work', 'description': 'Ремонт', 'qty': 1, 'price': 1000, 'done': true});
+      final adv = Repo.createAdvance(c, o, 300, 'Т-1');
+      await settle();
+      Repo.addPayment(c, 300, 'bank', invoiceId: adv);
+      await settle();
+      var d = await AccData.load();
+      final w = workOrders(d).single;
+      expect(w.advancePaid, 300);
+      expect(w.advances.single.available, 300);
+
+      await Repo.closeOrder(o);
+      await settle();
+      d = await AccData.load();
+      final t = toInvoice(d).single;
+      expect(t.total, 1000);
+      expect(t.advanceAvail, 300);
+      expect(t.due, 700);
+      final fin = await Repo.createFinal(c, o, offsets: [Repo.offsetLine(t.advances.single.inv, 300)]);
+      await settle();
+      d = await AccData.load();
+      expect(toInvoice(d), isEmpty);
+      final a = {for (final x in auditInvoices(d)) x.id: x};
+      expect(a[fin]!.total, 700);
+      expect(a[fin]!.hasProblems, isFalse, reason: texts(a[fin]!.issues).join('; '));
+      expect(a[adv]!.hasProblems, isFalse, reason: texts(a[adv]!.issues).join('; '));
+      // баланс: аванс 300 − наряд 1000 = −700, ровно сумма итогового счёта
+      final ca = auditCustomers(d).single;
+      expect(ca.balance, -700);
+      expect(ca.hasProblems, isFalse, reason: texts(ca.issues).join('; '));
+    });
+
+    test('промежуточный счёт: строки заперты, при закрытии начисляется остаток', () async {
+      final (c, _) = await makeCustomer('Альфа');
+      final o = await makeOrder(c);
+      final l1 = await addLine(o, {'kind': 'work', 'description': 'Этап 1', 'qty': 1, 'price': 400, 'done': true});
+      await addLine(o, {'kind': 'work', 'description': 'Этап 2', 'qty': 1, 'price': 600});
+      var d = await AccData.load();
+      var w = workOrders(d).single;
+      expect(w.doneFreeSum, 400);
+      final inv = await Repo.createInterim(c, w.order, w.doneFree);
+      await settle();
+      final ls = await Repo.lines(o);
+      expect(ls.firstWhere((l) => l['id'] == l1)['invoiceId'], inv);
+      expect((await Repo.balance(c)).balance, -400);
+
+      // этап 2 выполнен, наряд закрыт — начисляется только 600
+      final l2 = ls.firstWhere((l) => l['id'] != l1)['id'] as String;
+      Repo.updateLine(o, l2, {'done': true});
+      await settle();
+      await Repo.closeOrder(o);
+      await settle();
+      expect((await Repo.balance(c)).balance, -1000);
+      d = await AccData.load();
+      final t = toInvoice(d).single;
+      expect(t.interim, 400);
+      expect(t.due, 600);
+      final fin = await Repo.createFinal(c, o);
+      await settle();
+      d = await AccData.load();
+      final a = {for (final x in auditInvoices(d)) x.id: x};
+      expect(a[fin]!.total, 600);
+      expect(a[fin]!.hasProblems, isFalse, reason: texts(a[fin]!.issues).join('; '));
+      expect(a[inv]!.hasProblems, isFalse, reason: texts(a[inv]!.issues).join('; '));
+      expect(auditCustomers(d).single.hasProblems, isFalse,
+          reason: texts(auditCustomers(d).single.issues).join('; '));
+    });
+
+    test('удаление промежуточного счёта снимает замочки и начисление', () async {
+      final (c, _) = await makeCustomer('Альфа');
+      final o = await makeOrder(c);
+      await addLine(o, {'kind': 'work', 'description': 'Этап 1', 'qty': 1, 'price': 400, 'done': true});
+      final w = workOrders(await AccData.load()).single;
+      final inv = await Repo.createInterim(c, w.order, w.doneFree);
+      await settle();
+      await Repo.deleteInvoiceFull(inv);
+      await settle();
+      expect((await Repo.lines(o)).single['invoiceId'], isNull);
+      expect((await Repo.balance(c)).balance, 0);
+      await Repo.restoreInvoiceFull(inv);
+      await settle();
+      expect((await Repo.lines(o)).single['invoiceId'], inv);
+      expect((await Repo.balance(c)).balance, -400);
+    });
+
+    test('правка и удаление поступления меняют баланс', () async {
+      final (c, _) = await makeCustomer('Альфа');
+      final p = Repo.addPayment(c, 100, 'bank');
+      await settle();
+      await Repo.updatePayment(p, {'amount': 150, 'note': 'выписка'});
+      await settle();
+      expect((await Repo.balance(c)).balance, 150);
+      await Repo.deletePayment(p);
+      await settle();
+      expect((await Repo.balance(c)).balance, 0);
+    });
+
+    test('правка счёта пишется в журнал изменений', () async {
+      final (c, _) = await makeCustomer('Альфа');
+      final id = Repo.createFree(c, 'Аванс', 500);
+      await settle();
+      final inv = (await Repo.invoice(id))!;
+      await Repo.saveInvoice(inv, [
+        {'description': 'Аванс', 'qty': 1, 'price': 450, 'kind': 'misc', 'orderId': null}
+      ], date: nowIso());
+      await settle();
+      expect(Repo.invoiceTotal((await Repo.invoice(id))!), 450);
+      final ch = await Repo.changes();
+      expect(ch.any((x) => x['entityId'] == id && '${x['text']}'.contains('500')), isTrue);
+    });
+
+    test('наличные помечаются в расчётах', () async {
+      final (c, _) = await makeCustomer('Альфа');
+      Repo.addPayment(c, 50, 'cash');
+      await settle();
+      expect(texts(auditCustomers(await AccData.load()).single.issues).any((x) => x.contains('наличными')), isTrue);
+    });
+  });
+
+  testWidgets('ПК: бухгалтер — разделы, переключение на администратора', (t) async {
+    await t.runAsync(() async {
+      final (c, _) = await makeCustomer('Альфа');
+      final (o, _) = await closedOrder(c, 100);
+      await invoiceFor(c, [o]);
+      await invoiceFor(c, [o]);
+      final o2 = await makeOrder(c);
+      await addLine(o2, {'kind': 'work', 'description': 'Долгий ремонт', 'qty': 1, 'price': 500, 'done': true});
+    });
+    await pumpPc(t);
+    expect(find.text('Роль: Бухгалтер'), findsOneWidget);
+    expect(find.text('В работе'), findsWidgets);
+    await t.tap(find.text('Счета').first);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('Дубль счёта'), findsOneWidget);
+    await t.tap(find.text('Расчёты'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Взаиморасчёты'), findsOneWidget);
+    await t.tap(find.text('Журнал'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Excel'), findsOneWidget);
+    // переключатель роли
+    await t.tap(find.text('Роль: Бухгалтер'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Роль: Администратор').last);
+    await t.pumpAndSettle();
+    for (var i = 0; i < 5; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump();
+    }
+    expect(find.text('Пользователи'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
+  test('роли: владелец — все, неизвестный — никаких, добавленный — свои', () async {
+    expect(await rolesFor('Alex@Shulikin.com'), Role.values.toSet());
+    expect(await rolesFor('x@y.ge'), isEmpty);
+    await Repo.saveUser('buh@y.ge', roles: ['accountant']);
+    expect(await rolesFor('buh@y.ge'), {Role.accountant});
+    await Repo.saveUser('buh@y.ge', roles: ['accountant'], active: false);
+    expect(await rolesFor('buh@y.ge'), isEmpty);
+  });
+}

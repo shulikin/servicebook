@@ -1,0 +1,57 @@
+rules_version = '2';
+// ServiceBook: доступ по ролям. Владелец (alex@shulikin.com) — всё всегда.
+// Роли человека — в коллекции users/{почта}: repair (ремонтник), accountant (бухгалтер), admin.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null && request.auth.token.email != null; }
+    function email() { return request.auth.token.email.lower(); }
+    function owner() { return signed() && email() == 'alex@shulikin.com'; }
+    function userDoc() { return get(/databases/$(database)/documents/users/$(email())).data; }
+    function known() {
+      return signed() && exists(/databases/$(database)/documents/users/$(email())) && userDoc().active != false;
+    }
+    function has(r) { return owner() || (known() && r in userDoc().roles); }
+    function work() { return has('repair') || has('accountant'); }
+
+    // пользователи и роли
+    match /users/{e} {
+      allow read: if owner() || has('admin') || (signed() && e == email());
+      allow write: if has('admin');
+    }
+    // журнал изменений — только дописывать
+    match /changes/{id} {
+      allow read: if has('accountant') || has('admin');
+      allow create: if work() || has('admin');
+    }
+    // общие настройки (реквизиты)
+    match /config/{id} {
+      allow read: if work() || has('admin');
+      allow write: if has('admin') || has('accountant') || owner();
+    }
+    // наряды со строками и фото: ремонтник работает, бухгалтер смотрит и ставит отметку «выставлено»
+    match /orders/{id} {
+      allow read, write: if work();
+      match /{sub}/{doc} { allow read, write: if work(); }
+    }
+    match /customers/{id} { allow read, write: if work(); }
+    match /objects/{id} { allow read, write: if work(); }
+    match /equipment/{id} { allow read, write: if work(); }
+    match /calendar/{id} { allow read, write: if work(); }
+    match /stock/{id} { allow read, write: if work(); }
+    match /prices/{id} { allow read, write: if work(); }
+    match /counters/{id} { allow read, write: if work(); }
+    match /translations/{id} { allow read, write: if work(); }
+    // счета: бухгалтер; ремонтник только видит, в счёте ли наряд
+    match /invoices/{id} {
+      allow read: if work();
+      allow write: if has('accountant');
+    }
+    match /payments/{id} { allow read, write: if has('accountant'); }
+    // движение по счёту: закрытие наряда (ремонтник) пишет начисление
+    match /ledger/{id} {
+      allow read: if work();
+      allow create, update: if has('accountant')
+        || (has('repair') && request.resource.data.kind == 'charge');
+    }
+  }
+}

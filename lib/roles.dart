@@ -1,6 +1,8 @@
 // Роли и пользователи.
 // Ремонтник — телефон (наряды, материалы, работы, ТО). Бухгалтер — ПК (счета, авансы, оплаты).
 // Администратор — пользователи и роли. Владелец (ownerEmail) всегда имеет все роли.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'repo.dart';
@@ -54,4 +56,22 @@ Future<Set<Role>> rolesCached(String? email) async {
   } catch (_) {
     return s.cachedRoles(e).map(roleByName).whereType<Role>().toSet();
   }
+}
+
+/// Личные настройки (тема, шрифт, цвет) уходят в облако при каждом изменении —
+/// у пользователя они одинаковые на телефоне и на ПК.
+bool _watchingPersonal = false;
+String _lastPersonal = '';
+
+void watchPersonal() {
+  if (_watchingPersonal) return;
+  _watchingPersonal = true;
+  final s = Settings.instance;
+  _lastPersonal = jsonEncode(s.personal());
+  s.addListener(() {
+    final now = jsonEncode(s.personal());
+    if (now == _lastPersonal || Repo.currentUser.isEmpty) return;
+    _lastPersonal = now;
+    Repo.savePersonal(Repo.currentUser, {'prefs': s.personal()});
+  });
 }

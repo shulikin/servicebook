@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../comment_field.dart';
 import '../commands.dart';
+import '../pc_split.dart';
 import '../repo.dart';
 import '../settings.dart';
 import '../theme.dart';
@@ -205,7 +206,7 @@ class _PartsScreenState extends State<PartsScreen> {
 
   /// Стрелка › — переход в наряд.
   Future<void> _goOrder(Rec x) async {
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderScreen(orderId: x['orderId'] as String)));
+    await openPage(context, OrderScreen(orderId: x['orderId'] as String));
     dataChanged();
   }
 

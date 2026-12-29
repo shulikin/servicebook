@@ -1,19 +1,29 @@
 // ServiceBook для ПК. Вверху — переключатель роли: каждый видит программу так, как увидит этот человек.
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../audit.dart';
-import '../main.dart' show RootScreen;
+import '../commands.dart';
+import '../pc_split.dart';
 import '../repo.dart';
 import '../roles.dart';
+import '../screens/calendar.dart';
+import '../screens/customers.dart';
+import '../screens/help.dart';
+import '../screens/home.dart';
 import '../screens/login.dart';
+import '../screens/orders.dart';
+import '../screens/parts.dart';
+import '../screens/settings_screen.dart';
 import '../settings.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'acc_pages.dart';
 import 'admin_pages.dart';
 
-const pcVersion = '0.20';
+const pcVersion = '0.21';
 
 class PcApp extends StatelessWidget {
   const PcApp({super.key});
@@ -57,7 +67,8 @@ class PcRoot extends StatefulWidget {
 class _PcRootState extends State<PcRoot> {
   Set<Role>? _roles;
   Role? _role;
-  final _tab = {Role.accountant: 0, Role.admin: 0};
+  final _tab = {Role.repair: 0, Role.accountant: 0, Role.admin: 0};
+  Timer? _timer;
   AccData? _d;
   Object? _err;
   bool _busy = false;
@@ -67,6 +78,21 @@ class _PcRootState extends State<PcRoot> {
     super.initState();
     Repo.currentUser = normEmail(widget.email);
     _init();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  /// Как в телефоне: постоянные номера нарядов, тарифы и реквизиты из облака.
+  Future<void> _sync() async {
+    try {
+      await Repo.assignNumbers();
+      await Repo.pullConfig(seed: Repo.currentUser == ownerEmail);
+      dataChanged();
+    } catch (_) {}
   }
 
   Future<void> _init() async {
@@ -85,8 +111,13 @@ class _PcRootState extends State<PcRoot> {
       _role = r.contains(saved) ? saved : first;
     });
     if (_role == Role.accountant) await _load();
-    // реквизиты из облака — для PDF счетов
-    if (widget.roles == null) await Repo.pullConfig();
+    if (widget.roles == null) {
+      // личные настройки вида — свои у каждого; тарифы и реквизиты — общие
+      await Repo.pullPersonal(Repo.currentUser);
+      watchPersonal();
+      await _sync();
+      _timer = Timer.periodic(const Duration(minutes: 1), (_) => _sync());
+    }
   }
 
   Future<void> _load() async {
@@ -173,8 +204,11 @@ class _PcRootState extends State<PcRoot> {
           ),
         ]),
         actions: [
-          if (widget.email != null)
-            Center(child: Padding(padding: const EdgeInsets.only(right: 8), child: Text(widget.email!))),
+          IconButton(
+            tooltip: 'Инструкция',
+            icon: const Icon(Icons.help_outline),
+            onPressed: _help,
+          ),
           if (role == Role.accountant)
             IconButton(
               tooltip: 'Обновить из базы',
@@ -184,46 +218,97 @@ class _PcRootState extends State<PcRoot> {
                       width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : const Icon(Icons.refresh),
             ),
-          if (widget.signOut)
-            IconButton(
-              tooltip: 'Выйти',
-              onPressed: () async {
-                if (await confirm(context, 'Выйти из учётной записи?')) await FirebaseAuth.instance.signOut();
-              },
-              icon: const Icon(Icons.logout),
-            ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
+          _avatar(),
+          const SizedBox(width: 12),
         ],
       ),
       body: switch (role) {
-        Role.repair => _phone(),
+        Role.repair => _repair(),
         Role.accountant => _accountant(),
         Role.admin => _admin(),
       },
     );
   }
 
-  /// Ремонтник: интерфейс телефона по центру экрана.
-  Widget _phone() => ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Container(
-              width: 400,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: roleColors[Role.repair]!, width: 6),
-                boxShadow: const [BoxShadow(blurRadius: 24, color: Color(0x33000000))],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: const RootScreen(),
-              ),
-            ),
+  void _help() => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpScreen()));
+
+  void _mySettings() => Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (ctx) => Material(
+                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: SettingsScreen(header: _Profile(email: Repo.currentUser)),
+                  ),
+                ),
+              )));
+
+  /// Аватар с инициалами и почтой: «Мои настройки», «Инструкция», «Выйти».
+  Widget _avatar() {
+    final email = widget.email ?? '';
+    final letter = email.isEmpty ? '?' : email[0].toUpperCase();
+    return PopupMenuButton<String>(
+      tooltip: 'Мои настройки',
+      position: PopupMenuPosition.under,
+      onSelected: (v) async {
+        switch (v) {
+          case 'me':
+            _mySettings();
+          case 'help':
+            _help();
+          case 'out':
+            if (await confirm(context, 'Выйти из учётной записи?')) await FirebaseAuth.instance.signOut();
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: 'me', child: ListTile(leading: Icon(Icons.tune), title: Text('Мои настройки'))),
+        const PopupMenuItem(
+            value: 'help', child: ListTile(leading: Icon(Icons.help_outline), title: Text('Инструкция'))),
+        if (widget.signOut)
+          const PopupMenuItem(value: 'out', child: ListTile(leading: Icon(Icons.logout), title: Text('Выйти'))),
+      ],
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(20)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: Colors.white,
+            child: Text(letter, style: TextStyle(color: roleColors[_role]!, fontWeight: FontWeight.w800)),
           ),
-        ),
-      );
+          const SizedBox(width: 8),
+          Text(email.isEmpty ? 'Я' : email, style: const TextStyle(color: Colors.white)),
+          const Icon(Icons.arrow_drop_down, color: Colors.white),
+        ]),
+      ),
+    );
+  }
+
+  /// Ремонтник на ПК: те же разделы, что в телефоне; слева список, справа наряд или заказчик.
+  Widget _repair() {
+    const empty = 'Выберите наряд слева';
+    final body = switch (_tab[Role.repair]) {
+      0 => const SplitView(key: ValueKey('home'), list: HomeScreen(), empty: empty),
+      1 => const SplitView(key: ValueKey('orders'), list: OrdersScreen(), empty: empty),
+      2 => const SplitView(key: ValueKey('cal'), list: CalendarScreen(), empty: 'Выберите ТО слева', listWidth: 520),
+      3 => const SplitView(key: ValueKey('parts'), list: PartsScreen(), empty: empty, listWidth: 520),
+      _ => const SplitView(key: ValueKey('cust'), list: CustomersScreen(), empty: 'Выберите заказчика слева'),
+    };
+    return _rail(
+        Role.repair,
+        const [
+          (Icons.home_outlined, 'Главная'),
+          (Icons.assignment_outlined, 'Наряды'),
+          (Icons.event_outlined, 'Календарь'),
+          (Icons.inventory_2_outlined, 'Материалы'),
+          (Icons.people_outline, 'Заказчики'),
+        ],
+        body);
+  }
 
   Widget _rail(Role role, List<(IconData, String)> items, Widget body) => Row(children: [
         NavigationRail(
@@ -273,7 +358,65 @@ class _PcRootState extends State<PcRoot> {
       Role.admin,
       const [
         (Icons.group_outlined, 'Пользователи'),
+        (Icons.tune, 'Тарифы'),
         (Icons.badge_outlined, 'Реквизиты'),
       ],
-      _tab[Role.admin] == 0 ? const UsersPage() : const RequisitesPage());
+      switch (_tab[Role.admin]) {
+        0 => const UsersPage(),
+        1 => const TariffsPage(),
+        _ => const RequisitesPage(),
+      });
+}
+
+/// Профиль в «Моих настройках»: имя (видно в истории изменений) и телефон.
+class _Profile extends StatefulWidget {
+  final String email;
+  const _Profile({required this.email});
+  @override
+  State<_Profile> createState() => _ProfileState();
+}
+
+class _ProfileState extends State<_Profile> {
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Repo.user(widget.email).then((u) {
+      if (!mounted) return;
+      setState(() {
+        _name.text = u?['name'] as String? ?? '';
+        _phone.text = u?['phone'] as String? ?? '';
+        _loaded = true;
+      });
+    }).catchError((_) {
+      if (mounted) setState(() => _loaded = true);
+    });
+  }
+
+  Future<void> _save() async {
+    await Repo.savePersonal(widget.email, {'name': _name.text.trim(), 'phone': _phone.text.trim()});
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Профиль сохранён')));
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(widget.email, style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 12),
+          TextField(
+              controller: _name, enabled: _loaded, decoration: const InputDecoration(labelText: 'Имя')),
+          const SizedBox(height: 12),
+          TextField(
+              controller: _phone, enabled: _loaded, decoration: const InputDecoration(labelText: 'Телефон')),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton(onPressed: _loaded ? _save : null, child: const Text('Сохранить')),
+          ),
+        ]),
+      );
 }

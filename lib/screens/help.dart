@@ -6,7 +6,7 @@ import '../help.dart';
 import '../help_text.dart';
 import '../widgets.dart';
 
-const appVersion = '0.20';
+const appVersion = '0.21';
 
 /// Текст с разметкой инструкции: жирный и ссылки на глоссарий.
 class HelpText extends StatelessWidget {
@@ -39,7 +39,7 @@ class HelpText extends StatelessWidget {
 
 Future<void> shareHelpPdf(BuildContext context) async {
   final bytes = await buildHelpPdf(version: 'Версия $appVersion');
-  await Printing.sharePdf(bytes: bytes, filename: 'ServiceBook-instrukciya-$appVersion.pdf');
+  await Printing.sharePdf(bytes: bytes, filename: '${helpBook.file}-$appVersion.pdf');
 }
 
 /// Настройки → Инструкция: главы, глоссарий, поиск, скачать брошюру.

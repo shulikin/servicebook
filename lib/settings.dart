@@ -129,6 +129,69 @@ class Settings extends ChangeNotifier {
   int get toDefMonths => _p.getInt('toDefMonths') ?? 6;
   set toDefMonths(int v) => _setI('toDefMonths', v);
 
+  /// Тарифы — общие для всех, задаёт администратор (хранятся в облаке, config/shared.tariffs).
+  Map<String, dynamic> tariffs() => {
+        'kmRate': kmRate,
+        'roundTrip': roundTrip,
+        'minTrip': minTrip,
+        'masterHome': masterHome,
+        'laborRate': laborRate,
+        'coefKm1': coefKm1,
+        'coef1': coef1,
+        'coefKm2': coefKm2,
+        'coef2': coef2,
+        'markup': markup,
+        'minWarranty': minWarranty,
+        'toDefMonths': toDefMonths,
+      };
+
+  /// true, пока применяются тарифы из облака (это не правка администратора).
+  bool applyingRemote = false;
+
+  /// Применить тарифы из облака. true — что-то изменилось.
+  bool applyTariffs(Map<String, dynamic> t) {
+    var changed = false;
+    t.forEach((k, v) {
+      if (v is bool) {
+        if (_p.getBool(k) != v) {
+          _p.setBool(k, v);
+          changed = true;
+        }
+      } else if (v is String) {
+        if (_p.getString(k) != v) {
+          _p.setString(k, v);
+          changed = true;
+        }
+      } else if (v is num) {
+        if (k == 'minWarranty' || k == 'toDefMonths') {
+          if (_p.getInt(k) != v.toInt()) {
+            _p.setInt(k, v.toInt());
+            changed = true;
+          }
+        } else if (_p.getDouble(k) != v.toDouble()) {
+          _p.setDouble(k, v.toDouble());
+          changed = true;
+        }
+      }
+    });
+    if (changed) {
+      applyingRemote = true;
+      notifyListeners();
+      applyingRemote = false;
+    }
+    return changed;
+  }
+
+  /// Личные настройки вида — у каждого пользователя свои (users/{почта}.prefs).
+  Map<String, dynamic> personal() => {'themeMode': themeMode.index, 'fontScale': fontScale, 'seed': seed.toARGB32()};
+
+  void applyPersonal(Map<String, dynamic> m) {
+    if (m['themeMode'] is int) _p.setInt('themeMode', m['themeMode'] as int);
+    if (m['fontScale'] is num) _p.setDouble('fontScale', (m['fontScale'] as num).toDouble());
+    if (m['seed'] is int) _p.setInt('seed', m['seed'] as int);
+    notifyListeners();
+  }
+
   String get requisitesKa => _p.getString('reqKa') ?? _reqKa;
   set requisitesKa(String v) => _setS('reqKa', v);
 

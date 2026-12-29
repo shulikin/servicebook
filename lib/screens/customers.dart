@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../comment_field.dart';
 import '../commands.dart';
+import '../pc_split.dart';
 import '../pdf_doc.dart';
 import '../repo.dart';
 import '../send.dart';
@@ -28,7 +29,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final id = Repo.createCustomer(name, type: type);
     dataChanged();
     if (!mounted) return;
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => CustomerScreen(customerId: id)));
+    await openPage(context, CustomerScreen(customerId: id));
   }
 
   @override
@@ -64,8 +65,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               future: Repo.balance(c['id'] as String),
                               builder: (_, b) => b.hasData ? BalanceView(b.data!) : const SizedBox.shrink(),
                             ),
-                      onTap: () => Navigator.push(
-                          context, MaterialPageRoute(builder: (_) => CustomerScreen(customerId: c['id'] as String))),
+                      onTap: () => openPage(context, CustomerScreen(key: ValueKey(c['id']), customerId: c['id'] as String)),
                     ),
                 ]);
               },

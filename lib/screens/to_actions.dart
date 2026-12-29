@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../commands.dart';
+import '../pc_split.dart';
 import '../repo.dart';
 import '../widgets.dart';
 import 'order.dart';
@@ -105,10 +106,10 @@ Future<void> toEventActions(BuildContext context, Rec ev) async {
       Repo.updateEvent(evId, {'orderId': oid});
       dataChanged();
       if (context.mounted) {
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderScreen(orderId: oid)));
+        await openPage(context, OrderScreen(orderId: oid));
       }
     case 'show':
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderScreen(orderId: ev['orderId'] as String)));
+      await openPage(context, OrderScreen(orderId: ev['orderId'] as String));
     case 'move':
       await _move(context, ev);
     case 'skip':

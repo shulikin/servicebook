@@ -720,13 +720,35 @@ class Repo {
   }
 
   /// Реквизиты из облака → в настройки этого устройства.
-  static Future<void> pullConfig() async {
+  /// [seed] — владелец: если тарифов в облаке ещё нет, его тарифы становятся исходными.
+  static Future<void> pullConfig({bool seed = false}) async {
     final c = await config();
-    if (c == null) return;
     final s = Settings.instance;
+    if (c?['tariffs'] is Map) {
+      s.applyTariffs(Map<String, dynamic>.from(c!['tariffs'] as Map));
+    } else if (seed) {
+      pushTariffs();
+    }
+    if (c == null) return;
     if (c['reqKa'] is String && c['reqKa'] != s.requisitesKa) s.requisitesKa = c['reqKa'] as String;
     if (c['reqEn'] is String && c['reqEn'] != s.requisitesEn) s.requisitesEn = c['reqEn'] as String;
     if (c['reqRu'] is String && c['reqRu'] != s.requisitesRu) s.requisitesRu = c['reqRu'] as String;
+  }
+
+  static void pushTariffs() => saveConfig({'tariffs': Settings.instance.tariffs()});
+
+  /// Личные настройки пользователя (вид, имя, телефон) — в его записи users/{почта}.
+  static Future<void> savePersonal(String email, Map<String, dynamic> v) async {
+    if (email.isEmpty) return;
+    await col('users').doc(email).set({...v, 'updatedAt': nowIso()}, SetOptions(merge: true));
+  }
+
+  static Future<void> pullPersonal(String email) async {
+    if (email.isEmpty) return;
+    try {
+      final u = await user(email);
+      if (u?['prefs'] is Map) Settings.instance.applyPersonal(Map<String, dynamic>.from(u!['prefs'] as Map));
+    } catch (_) {}
   }
 
   static void pushRequisites() {

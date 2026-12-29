@@ -5,7 +5,6 @@ import '../repo.dart';
 import '../roles.dart';
 import '../settings.dart';
 import '../widgets.dart';
-import 'help.dart';
 
 const _palette = <int>[
   0xFF1565C0, 0xFF00838F, 0xFF2E7D32, 0xFF81C784, 0xFF558B2F, 0xFFF9A825, 0xFFB26A00, 0xFFFFB74D,
@@ -26,8 +25,12 @@ Future<Color?> pickColor(BuildContext context, String title) => showDialog<Color
       ),
     );
 
+/// Настройки. Телефон и «Мои настройки» — личные (вид, Gemini, учётная запись).
+/// [tariffs] — раздел администратора: тарифы, реквизиты, прайс (общие для всех).
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  final bool tariffs;
+  final Widget? header;
+  const SettingsScreen({super.key, this.tariffs = false, this.header});
 
   @override
   Widget build(BuildContext context) {
@@ -44,8 +47,10 @@ class SettingsScreen extends StatelessWidget {
               },
             );
         return Scaffold(
-          appBar: AppBar(title: const Text('Настройки')),
+          appBar: AppBar(title: Text(tariffs ? 'Тарифы' : 'Настройки')),
           body: ListView(padding: const EdgeInsets.only(bottom: 40), children: groupIntoCards([
+            if (!tariffs) ...[
+            if (header != null) ...[const SectionTitle('Профиль'), header!],
             const SectionTitle('Внешний вид'),
             ListTile(
               title: Text('Размер шрифта: ${(s.fontScale * 100).round()}%'),
@@ -107,6 +112,9 @@ class SettingsScreen extends StatelessWidget {
                 if (v != null && v.isNotEmpty) s.geminiModel = v;
               },
             ),
+            ],
+            // тарифы, реквизиты, прайс — у администратора
+            if (tariffs) ...[
             const SectionTitle('Нормо-час'),
             ListTile(
               title: const Text('Стоимость нормо-часа'),
@@ -197,54 +205,14 @@ class SettingsScreen extends StatelessWidget {
                 if (v != null && v >= 1) s.toDefMonths = v.round();
               },
             ),
-            const SectionTitle('Реквизиты в документах'),
-            ListTile(
-              title: const Text('На грузинском'),
-              subtitle: Text(s.requisitesKa, maxLines: 3, overflow: TextOverflow.ellipsis),
-              onTap: () async {
-                final v = await askText(context, 'Реквизиты (ka)', initial: s.requisitesKa, maxLines: 10);
-                if (v != null && v.isNotEmpty) {
-                  s.requisitesKa = v;
-                  Repo.pushRequisites();
-                }
-              },
-            ),
-            ListTile(
-              title: const Text('На английском'),
-              subtitle: Text(s.requisitesEn, maxLines: 3, overflow: TextOverflow.ellipsis),
-              onTap: () async {
-                final v = await askText(context, 'Реквизиты (en)', initial: s.requisitesEn, maxLines: 10);
-                if (v != null && v.isNotEmpty) {
-                  s.requisitesEn = v;
-                  Repo.pushRequisites();
-                }
-              },
-            ),
-            ListTile(
-              title: const Text('На русском'),
-              subtitle: Text(s.requisitesRu, maxLines: 3, overflow: TextOverflow.ellipsis),
-              onTap: () async {
-                final v = await askText(context, 'Реквизиты (ru)', initial: s.requisitesRu, maxLines: 10);
-                if (v != null && v.isNotEmpty) {
-                  s.requisitesRu = v;
-                  Repo.pushRequisites();
-                }
-              },
-            ),
             const SectionTitle('Прайс'),
             ListTile(
               title: const Text('Запомненные цены'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PricesScreen())),
             ),
-            const SectionTitle('Инструкция'),
-            ListTile(
-              leading: const Icon(Icons.menu_book_outlined),
-              title: const Text('Инструкция'),
-              subtitle: const Text('Читать по главам или скачать брошюру'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpScreen())),
-            ),
+            ],
+            if (!tariffs) ...[
             const SectionTitle('Учётная запись'),
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
@@ -263,8 +231,9 @@ class SettingsScreen extends StatelessWidget {
             ),
             const Padding(
               padding: EdgeInsets.all(20),
-              child: Text('ServiceBook 0.20 · облачная версия', textAlign: TextAlign.center),
+              child: Text('ServiceBook 0.21 · облачная версия', textAlign: TextAlign.center),
             ),
+            ],
           ])),
         );
       },

@@ -1,8 +1,1 @@
-{
-  "firestore": { "rules": "firestore.rules" },
-  "hosting": {
-    "public": "build/web",
-    "ignore": ["firebase.json", "**/.*"],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }]
-  }
-}
+{"firestore":{"rules":"firestore.rules"},"hosting":{"public":"build/web","ignore":["firebase.json","**/.*"],"rewrites":[{"source":"**","destination":"/index.html"}]},"flutter":{"platforms":{"android":{"default":{"projectId":"servicebook-912cc","appId":"1:1018405376351:android:7f8d4fd60060ab0f8266ea","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"servicebook-912cc","configurations":{"android":"1:1018405376351:android:7f8d4fd60060ab0f8266ea","web":"1:1018405376351:web:38cf4eb02436623c8266ea"}}}}}}

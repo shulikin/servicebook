@@ -82,7 +82,7 @@ class _RootScreenState extends State<RootScreen> {
 
   Future<void> _sync() async {
     await Repo.assignNumbers();
-    await Repo.pullConfig();
+    await Repo.pullConfig(seed: Repo.currentUser == ownerEmail);
     dataChanged();
   }
 
@@ -132,6 +132,13 @@ class RoleGate extends StatefulWidget {
 
 class _RoleGateState extends State<RoleGate> {
   late Future<Set<Role>> _roles = rolesCached(widget.email);
+
+  @override
+  void initState() {
+    super.initState();
+    // тема, шрифт, цвет — у каждого свои, хранятся в облаке
+    Repo.pullPersonal(normEmail(widget.email)).then((_) => watchPersonal());
+  }
 
   @override
   void didUpdateWidget(RoleGate old) {

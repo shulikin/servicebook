@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../commands.dart';
+import '../pc_split.dart';
 import '../repo.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'help.dart';
 import 'order.dart';
 import 'settings_screen.dart';
 import 'to_actions.dart';
@@ -96,6 +98,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         Text('ServiceBook', style: t.headlineSmall),
                       ]),
                     ),
+                    IconButton(
+                      tooltip: 'Инструкция',
+                      icon: const Icon(Icons.help_outline),
+                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpScreen())),
+                    ),
                     IconButton.filledTonal(
                       tooltip: 'Настройки',
                       icon: const Icon(Icons.settings_outlined),
@@ -137,8 +144,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       trailing: x['orderId'] == null ? null : const Icon(Icons.chevron_right),
                       onTap: x['orderId'] == null
                           ? null
-                          : () => Navigator.push(context,
-                              MaterialPageRoute(builder: (_) => OrderScreen(orderId: x['orderId'] as String))),
+                          : () => openPage(context, OrderScreen(orderId: x['orderId'] as String)),
                     ),
                 ], 'Заказывать нечего.'),
               ]);
@@ -173,8 +179,7 @@ class OrderTile extends StatelessWidget {
             : const Pill('открыт', bg: AppColors.blueBg, fg: AppColors.blueFg);
     return Card(
       child: InkWell(
-        onTap: () =>
-            Navigator.push(context, MaterialPageRoute(builder: (_) => OrderScreen(orderId: o['id'] as String))),
+        onTap: () => openPage(context, OrderScreen(key: ValueKey(o['id']), orderId: o['id'] as String)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

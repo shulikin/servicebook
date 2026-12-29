@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../repo.dart';
 import '../roles.dart';
+import '../screens/settings_screen.dart';
 import '../settings.dart';
 import '../widgets.dart';
 import 'common.dart';
@@ -168,4 +169,70 @@ class _RequisitesPageState extends State<RequisitesPage> {
       box('Реквизиты (Русский)', _ru),
     ]);
   }
+}
+
+/// Тарифы — общие для всех нарядов. Каждое изменение уходит в облако и в журнал изменений.
+class TariffsPage extends StatefulWidget {
+  const TariffsPage({super.key});
+  @override
+  State<TariffsPage> createState() => _TariffsPageState();
+}
+
+class _TariffsPageState extends State<TariffsPage> {
+  late Map<String, dynamic> _last = Settings.instance.tariffs();
+
+  static const _names = {
+    'kmRate': 'Цена за км',
+    'roundTrip': 'Туда и обратно',
+    'minTrip': 'Минимальный выезд',
+    'masterHome': 'Населённый пункт мастера',
+    'laborRate': 'Нормо-час',
+    'coefKm1': 'Граница 1, км',
+    'coef1': 'Коэффициент 1',
+    'coefKm2': 'Граница 2, км',
+    'coef2': 'Коэффициент 2',
+    'markup': 'Наценка, %',
+    'minWarranty': 'Минимальная гарантия, мес',
+    'toDefMonths': 'Периодичность ТО, мес',
+  };
+
+  void _changed() {
+    final now = Settings.instance.tariffs();
+    if (Settings.instance.applyingRemote) {
+      _last = now;
+      return;
+    }
+    final diff = [
+      for (final k in now.keys)
+        if ('${now[k]}' != '${_last[k]}') '${_names[k] ?? k}: ${_last[k]} → ${now[k]}',
+    ];
+    if (diff.isEmpty) return;
+    _last = now;
+    Repo.pushTariffs();
+    Repo.logChange('tariffs', 'shared', 'Тарифы — ${diff.join('; ')}');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    Settings.instance.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    Settings.instance.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          // своя навигация — «Запомненные цены» открываются здесь же
+          child: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => const SettingsScreen(tariffs: true)),
+          ),
+        ),
+      );
 }

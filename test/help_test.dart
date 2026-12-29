@@ -32,38 +32,52 @@ void main() {
     expect(r.firstWhere((x) => x.term != null).term, 'Наряд');
   });
 
-  test('каждая ссылка в тексте ведёт на существующий термин глоссария', () {
-    final missing = <String>[];
-    var links = 0;
-    for (final c in helpChapters) {
-      for (final b in c.blocks) {
-        for (final r in parseHelp(b.$3)) {
-          if (r.term == null) continue;
-          links++;
-          if (glossaryIndex(r.term!) < 0) missing.add(r.term!);
+  for (final book in [phoneHelp, webHelp]) {
+    test('${book.title}: каждая ссылка ведёт на термин глоссария', () {
+      helpBook = book;
+      final missing = <String>[];
+      var links = 0;
+      for (final c in helpChapters) {
+        for (final b in c.blocks) {
+          for (final r in parseHelp(b.$3)) {
+            if (r.term == null) continue;
+            links++;
+            if (glossaryIndex(r.term!) < 0) missing.add(r.term!);
+          }
         }
       }
-    }
-    expect(missing, isEmpty);
-    expect(links, greaterThan(40));
-  });
+      helpBook = phoneHelp;
+      expect(missing, isEmpty);
+      expect(links, greaterThan(15));
+    });
 
-  test('глава 12 — глоссарий, а не текст: в главах его нет, терминов больше 50', () {
-    expect(helpChapters.any((c) => c.title.contains('Глоссарий')), isFalse);
-    expect(helpGlossary.length, greaterThan(50));
-  });
+    test('${book.title}: глоссарий отдельно от глав', () {
+      expect(book.chapters.any((c) => c.title.contains('Глоссарий')), isFalse);
+      expect(book.glossary.length, greaterThan(15));
+    });
 
-  test('брошюра PDF собирается', () async {
-    final b = await buildHelpPdf(version: 'Версия test');
-    expect(b.length, greaterThan(20000));
-    expect(ascii.decode(b.sublist(0, 4)), '%PDF');
+    test('${book.title}: брошюра PDF собирается', () async {
+      helpBook = book;
+      final b = await buildHelpPdf(version: 'Версия test');
+      helpBook = phoneHelp;
+      expect(b.length, greaterThan(20000));
+      expect(ascii.decode(b.sublist(0, 4)), '%PDF');
+    });
+  }
+
+  test('в инструкции телефона нет денег ремонтника: оплат, баланса, наценки в настройках', () {
+    final ch = phoneHelp.chapters.firstWhere((c) => c.title.startsWith('9.'));
+    final text = ch.blocks.map((b) => b.$3).join(' ');
+    expect(text, contains('администратор'));
+    expect(phoneHelp.glossary.any((g) => g.$1 == 'Баланс заказчика'), isFalse);
+    expect(webHelp.glossary.any((g) => g.$1 == 'Баланс заказчика'), isTrue);
   });
 
   for (final scale in [1.0, 2.0]) {
     testWidgets('экран «Инструкция» · шрифт ${(scale * 100).round()} %', (t) async {
       await pumpAt(t, const HelpScreen(), scale);
       expect(find.text('Скачать брошюру (PDF)'), findsOneWidget);
-      expect(find.text('1. Начало работы'), findsOneWidget);
+      expect(find.text('1. Вход и роль'), findsOneWidget);
     });
 
     testWidgets('глава «Наряд» и переход «Далее» · шрифт ${(scale * 100).round()} %', (t) async {

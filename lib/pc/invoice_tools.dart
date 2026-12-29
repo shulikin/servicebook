@@ -88,6 +88,17 @@ Future<void> showInvoice(BuildContext context, AccData d, InvAudit a, Future<voi
             ' · ${h['by'] ?? ''} · ${h['text'] ?? ''}'),
     ],
     actions: (ctx) => [
+      if (!a.deleted && a.paid < a.total - 0.004)
+        FilledButton.tonalIcon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              if (await paymentDialog(context, d,
+                  customerId: a.inv['customerId'] as String?, invoiceId: a.id)) {
+                await reload();
+              }
+            },
+            icon: const Icon(Icons.payments_outlined),
+            label: const Text('Оплата')),
       TextButton.icon(
           onPressed: () => downloadPdf(ctx, DocRef('invoice', a.id), 'Invoice_${invoiceNo(a.inv)}'),
           icon: const Icon(Icons.picture_as_pdf_outlined),
@@ -306,8 +317,16 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   late String? _cid = widget.payment?['customerId'] as String? ?? widget.customerId;
   late String? _inv = widget.payment?['invoiceId'] as String? ?? widget.invoiceId;
   late DateTime _date = DateTime.tryParse('${widget.payment?['date'] ?? ''}') ?? DateTime.now();
-  late final _amount =
-      TextEditingController(text: widget.payment == null ? '' : numStr(toD(widget.payment!['amount'])));
+  late final _amount = TextEditingController(
+      text: widget.payment != null ? numStr(toD(widget.payment!['amount'])) : _restOf(widget.invoiceId));
+
+  String _restOf(String? id) {
+    if (id == null) return '';
+    final i = widget.d.activeInvoices.where((x) => x['id'] == id).firstOrNull;
+    if (i == null) return '';
+    final rest = Repo.invoiceTotal(i) - widget.d.paidOn(id);
+    return rest > 0 ? numStr(double.parse(rest.toStringAsFixed(2))) : '';
+  }
   late final _note = TextEditingController(text: widget.payment?['note'] as String? ?? '');
 
   List<Rec> get _invoices {

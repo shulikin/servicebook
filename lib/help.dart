@@ -54,7 +54,7 @@ String _pdfSafe(String s) => s
 /// Брошюра инструкции в PDF: оглавление, главы, глоссарий; термины в тексте — ссылки на глоссарий.
 Future<Uint8List> buildHelpPdf({String version = ''}) async {
   final theme = await PdfDoc.theme();
-  final doc = pw.Document(title: 'ServiceBook — инструкция', theme: theme);
+  final doc = pw.Document(title: helpBook.title, theme: theme);
   const accent = PdfColor.fromInt(0xFF1E6FD9);
 
   pw.Widget para(String s, {double size = 10.5, pw.FontWeight? weight}) {
@@ -106,7 +106,7 @@ Future<Uint8List> buildHelpPdf({String version = ''}) async {
       child: pw.Text('${ctx.pageNumber} / ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8)),
     ),
     build: (ctx) => [
-      pw.Text('ServiceBook — инструкция', style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold)),
+      pw.Text(helpBook.title, style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold)),
       if (version.isNotEmpty) pw.Text(version, style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
       pw.SizedBox(height: 14),
       pw.Text('Содержание', style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),

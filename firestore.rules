@@ -17,6 +17,9 @@ service cloud.firestore {
     match /users/{e} {
       allow read: if owner() || has('admin') || (signed() && e == email());
       allow write: if has('admin');
+      // свои личные настройки (вид, имя, телефон) человек меняет сам
+      allow update: if signed() && e == email()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prefs', 'name', 'phone', 'updatedAt']);
     }
     // журнал изменений — только дописывать
     match /changes/{id} {

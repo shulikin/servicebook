@@ -7,6 +7,7 @@ import 'package:servicebook/pc/export.dart';
 import 'package:servicebook/pc/pc_app.dart';
 import 'package:servicebook/repo.dart';
 import 'package:servicebook/roles.dart';
+import 'package:servicebook/settings.dart';
 
 import 'helpers.dart';
 
@@ -167,11 +168,11 @@ void main() {
     expect(book.tables['Наряды']!.maxRows, 3); // заголовок, наряд, итого
   });
 
-  Future<void> pumpPc(WidgetTester t) async {
+  Future<void> pumpPc(WidgetTester t, [Set<Role> roles = const {Role.accountant, Role.admin}]) async {
     t.view.physicalSize = const Size(1366, 800);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    await t.pumpWidget(const MaterialApp(home: PcRoot(signOut: false, roles: {Role.accountant, Role.admin})));
+    await t.pumpWidget(MaterialApp(home: PcRoot(signOut: false, roles: roles)));
     for (var i = 0; i < 10; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await t.pump();
@@ -341,5 +342,56 @@ void main() {
     expect(await rolesFor('buh@y.ge'), {Role.accountant});
     await Repo.saveUser('buh@y.ge', roles: ['accountant'], active: false);
     expect(await rolesFor('buh@y.ge'), isEmpty);
+  });
+
+  test('тарифы: владелец отдаёт свои в облако, остальные получают их оттуда', () async {
+    final s = Settings.instance;
+    s.laborRate = 77;
+    s.minWarranty = 6;
+    await Repo.pullConfig(seed: true);
+    await settle();
+    final c = await Repo.config();
+    expect((c!['tariffs'] as Map)['laborRate'], 77);
+    // другой телефон с прежними тарифами
+    s.laborRate = 10;
+    s.minWarranty = 1;
+    await Repo.pullConfig();
+    expect(s.laborRate, 77);
+    expect(s.minWarranty, 6);
+  });
+
+  test('тарифы: без облака и не владелец — ничего не отправляет', () async {
+    await Repo.pullConfig();
+    await settle();
+    expect((await Repo.config())?['tariffs'], isNull);
+  });
+
+  test('личные настройки: у каждого свои, хранятся в его записи', () async {
+    await Repo.savePersonal('rem@y.ge', {'prefs': {'fontScale': 1.3}, 'name': 'Гоги'});
+    await settle();
+    final u = await Repo.user('rem@y.ge');
+    expect(u!['name'], 'Гоги');
+    await Repo.pullPersonal('rem@y.ge');
+    expect(Settings.instance.fontScale, closeTo(1.3, 0.001));
+    Settings.instance.fontScale = 1.0;
+  });
+
+  testWidgets('ПК: администратор видит «Тарифы», ремонтник — свои разделы', (t) async {
+    await pumpPc(t, {Role.admin});
+    await t.tap(find.text('Тарифы'));
+    await t.pumpAndSettle();
+    expect(find.text('Стоимость нормо-часа'), findsOneWidget);
+    expect(find.text('Внешний вид'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('ПК: «?» в верхней полосе и меню аватара', (t) async {
+    await pumpPc(t, {Role.admin});
+    expect(find.byTooltip('Инструкция'), findsOneWidget);
+    await t.tap(find.byTooltip('Мои настройки'));
+    await t.pumpAndSettle();
+    expect(find.text('Мои настройки'), findsOneWidget);
+    expect(find.text('Инструкция'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 }

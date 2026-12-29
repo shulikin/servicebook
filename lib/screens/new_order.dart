@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../comment_field.dart';
 import '../commands.dart';
+import '../pc_split.dart';
 import '../repo.dart';
 import '../widgets.dart';
 import 'order.dart';
@@ -89,6 +90,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     // у заказчика скоро ТО — предложить сделать его в этот визит
     if (c != null && mounted) await offerDueTo(context, id, c['id'] as String);
     if (!mounted) return;
+    // на ПК новый наряд открывается справа, а слева снова список
+    final split = PcSplit.maybeOf(context);
+    if (split != null) {
+      Navigator.pop(context);
+      split.open(OrderScreen(key: ValueKey(id), orderId: id));
+      return;
+    }
     await Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => OrderScreen(orderId: id)));
   }
 

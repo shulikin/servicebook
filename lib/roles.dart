@@ -1,5 +1,6 @@
 // Роли и пользователи.
 // Ремонтник — телефон (наряды, материалы, работы, ТО). Бухгалтер — ПК (счета, авансы, оплаты).
+// Снабженец — заявки на материалы, склад, поставщики, закупки.
 // Администратор — пользователи и роли. Владелец (ownerEmail) всегда имеет все роли.
 import 'dart:convert';
 
@@ -8,21 +9,28 @@ import 'package:flutter/material.dart';
 import 'repo.dart';
 import 'settings.dart';
 
-enum Role { repair, accountant, admin }
+enum Role { repair, accountant, supply, admin }
 
 const ownerEmail = 'alex@shulikin.com';
 
-const roleNames = {Role.repair: 'Ремонтник', Role.accountant: 'Бухгалтер', Role.admin: 'Администратор'};
+const roleNames = {
+  Role.repair: 'Ремонтник',
+  Role.accountant: 'Бухгалтер',
+  Role.supply: 'Снабженец',
+  Role.admin: 'Администратор',
+};
 
 const roleColors = {
   Role.repair: Color(0xFF1565C0),
   Role.accountant: Color(0xFF2E7D32),
+  Role.supply: Color(0xFFE65100),
   Role.admin: Color(0xFF546E7A),
 };
 
 const roleIcons = {
   Role.repair: Icons.build_outlined,
   Role.accountant: Icons.account_balance_outlined,
+  Role.supply: Icons.local_shipping_outlined,
   Role.admin: Icons.admin_panel_settings_outlined,
 };
 

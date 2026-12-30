@@ -23,8 +23,9 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'acc_pages.dart';
 import 'admin_pages.dart';
+import 'supply_pages.dart';
 
-const pcVersion = '0.23';
+const pcVersion = '0.24';
 
 class PcApp extends StatelessWidget {
   const PcApp({super.key});
@@ -68,7 +69,7 @@ class PcRoot extends StatefulWidget {
 class _PcRootState extends State<PcRoot> {
   Set<Role>? _roles;
   Role? _role;
-  final _tab = {Role.repair: 0, Role.accountant: 0, Role.admin: 0};
+  final _tab = {Role.repair: 0, Role.accountant: 0, Role.supply: 0, Role.admin: 0};
   Timer? _timer;
   String? _photo;
   AccData? _d;
@@ -106,7 +107,7 @@ class _PcRootState extends State<PcRoot> {
       _err = e;
     }
     final saved = roleByName(Settings.instance.pcRole);
-    final first = [Role.accountant, Role.admin, Role.repair].where(r.contains).firstOrNull;
+    final first = [Role.accountant, Role.supply, Role.admin, Role.repair].where(r.contains).firstOrNull;
     if (!mounted) return;
     setState(() {
       _roles = r;
@@ -230,12 +231,26 @@ class _PcRootState extends State<PcRoot> {
       body: switch (role) {
         Role.repair => _repair(),
         Role.accountant => _accountant(),
+        Role.supply => _supply(),
         Role.admin => _admin(),
       },
     );
   }
 
-  void _help() => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpScreen()));
+  /// «?» — сразу глава и подраздел той страницы, где сейчас человек.
+  void _help() {
+    final tab = _tab[_role] ?? 0;
+    final (String ch, List<String?> heads) = switch (_role ?? Role.repair) {
+      Role.repair => ('4.', const <String?>[null]),
+      Role.accountant => (
+          '5.',
+          const ['В работе', 'К выставлению', 'Счета', 'Оплата и поступления', 'Расчёты', 'Закупки', 'Журнал']
+        ),
+      Role.supply => ('6.', const ['Заявки', 'Склад', 'Поставщики', 'Закупки']),
+      Role.admin => ('7.', const ['Пользователи', 'Тарифы', 'Тарифы']),
+    };
+    openHelpAt(context, ch, heading: tab < heads.length ? heads[tab] : null);
+  }
 
   void _mySettings() => Navigator.push(
       context,
@@ -343,6 +358,7 @@ class _PcRootState extends State<PcRoot> {
         2 => InvoicesPage(data: d, reload: _load),
         3 => PaymentsPage(data: d, reload: _load),
         4 => CustomersAuditPage(data: d, reload: _load),
+        5 => const PurchasesPage(money: true),
         _ => JournalPage(data: d),
       };
     }
@@ -354,10 +370,27 @@ class _PcRootState extends State<PcRoot> {
           (Icons.receipt_long_outlined, 'Счета'),
           (Icons.payments_outlined, 'Поступления'),
           (Icons.account_balance_outlined, 'Расчёты'),
+          (Icons.shopping_cart_outlined, 'Закупки'),
           (Icons.calendar_month_outlined, 'Журнал'),
         ],
         body);
   }
+
+  /// Снабженец: заявки, склад, поставщики, закупки.
+  Widget _supply() => _rail(
+      Role.supply,
+      const [
+        (Icons.playlist_add_check, 'Заявки'),
+        (Icons.inventory_2_outlined, 'Склад'),
+        (Icons.storefront_outlined, 'Поставщики'),
+        (Icons.shopping_cart_outlined, 'Закупки'),
+      ],
+      switch (_tab[Role.supply]) {
+        0 => const RequestsPage(),
+        1 => const StockPage(),
+        2 => const SuppliersPage(),
+        _ => const PurchasesPage(),
+      });
 
   Widget _admin() => _rail(
       Role.admin,

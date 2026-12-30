@@ -57,11 +57,8 @@ class _PartsScreenState extends State<PartsScreen> {
 
   void _setStatus(Iterable<Rec> items, String st) {
     for (final x in items) {
-      if (x['orderId'] == null) {
-        Repo.updateStock(x['id'] as String, {'pstatus': st});
-      } else {
-        Repo.updateLine(x['orderId'] as String, x['id'] as String, {'pstatus': st}, recalc: false);
-      }
+      // смена статуса подписывается («Алексей · купил 30.12») и пишется в «Закупки»
+      Repo.setPartStatus(x['orderId'] as String?, x, st);
     }
     _sel.clear();
     dataChanged();
@@ -187,9 +184,18 @@ class _PartsScreenState extends State<PartsScreen> {
         'comment': comment.text.trim().isEmpty ? null : comment.text.trim(),
       };
       if (item == null) {
-        Repo.addStock(v);
+        if (status == 'stock') {
+          // покупка впрок — сразу на склад, запись в «Закупки»
+          Repo.buyToStock(v['description'] as String, toD(v['qty']), comment: v['comment'] as String?);
+        } else {
+          final nid = Repo.addStock({...v, 'pstatus': 'order'});
+          if (status != 'order') await Repo.setPartStatus(null, {...v, 'id': nid, 'pstatus': 'order'}, status);
+        }
       } else {
-        Repo.updateStock(item['id'] as String, v);
+        Repo.updateStock(item['id'] as String, {...v, 'pstatus': partStatus(item)});
+        if (Repo.partAct(partStatus(item), status) != null) {
+          await Repo.setPartStatus(null, {...item, ...v, 'pstatus': partStatus(item)}, status);
+        }
       }
     }
     dataChanged();
@@ -340,9 +346,12 @@ class _PartsScreenState extends State<PartsScreen> {
         'markup': d(markup.text),
         'price': d(price.text) ?? 0,
         'priceSource': source ?? 'manual',
-        'pstatus': status,
+        'pstatus': partStatus(x),
         'comment': comment.text.trim().isEmpty ? null : comment.text.trim(),
       });
+      if (Repo.partAct(partStatus(x), status) != null) {
+        await Repo.setPartStatus(oid, {...x, 'qty': q, 'pstatus': partStatus(x)}, status);
+      }
     }
     dataChanged();
   }
@@ -351,7 +360,16 @@ class _PartsScreenState extends State<PartsScreen> {
     final v = await pickFrom<String>(context, x['description'] as String, [
       for (final st in partStatuses) ('${partStatusIcons[st]} ${partStatusNames[st]}', st),
     ]);
-    if (v != null) _setStatus([x], v);
+    if (v == null) return;
+    if (v == 'stock' && partStatus(x) != 'stock' && x['orderId'] != null) {
+      if (!mounted) return;
+      final q = await askNumber(context, 'Сколько купили? В наряд нужно ${numStr(toD(x['qty']))}', initial: orderQty(x));
+      if (q == null || q <= 0) return;
+      await Repo.setPartStatus(x['orderId'] as String, x, v, qty: q);
+      dataChanged();
+      return;
+    }
+    _setStatus([x], v);
   }
 
   /// (точка, текст, фон) для статуса.

@@ -101,7 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     IconButton(
                       tooltip: 'Инструкция',
                       icon: const Icon(Icons.help_outline),
-                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpScreen())),
+                      onPressed: () => openHelpAt(context, '2.'), // глава «Главная»
                     ),
                     IconButton.filledTonal(
                       tooltip: 'Настройки',

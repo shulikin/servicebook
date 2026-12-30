@@ -11,7 +11,7 @@ service cloud.firestore {
       return signed() && exists(/databases/$(database)/documents/users/$(email())) && userDoc().active != false;
     }
     function has(r) { return owner() || (known() && r in userDoc().roles); }
-    function work() { return has('repair') || has('accountant'); }
+    function work() { return has('repair') || has('accountant') || has('supply'); }
 
     // пользователи и роли
     match /users/{e} {
@@ -49,6 +49,9 @@ service cloud.firestore {
     match /equipment/{id} { allow read, write: if work(); }
     match /calendar/{id} { allow read, write: if work(); }
     match /stock/{id} { allow read, write: if work(); }
+    // снабжение: журнал покупок и поставщики — видят и пишут все рабочие роли
+    match /purchases/{id} { allow read, write: if work(); }
+    match /suppliers/{id} { allow read, write: if work(); }
     match /prices/{id} { allow read, write: if work(); }
     match /counters/{id} { allow read, write: if work(); }
     match /translations/{id} { allow read, write: if work(); }

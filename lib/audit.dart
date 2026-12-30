@@ -24,6 +24,7 @@ class AccData {
   final List<Rec> ledger; // все, включая удалённые
   final Map<String, List<Rec>> lines; // строки открытых и ещё не выставленных закрытых нарядов
   final List<Rec> objects;
+  final List<Rec> purchases; // журнал закупок, включая удалённые
 
   AccData({
     required this.invoices,
@@ -33,6 +34,7 @@ class AccData {
     required this.ledger,
     this.lines = const {},
     this.objects = const [],
+    this.purchases = const [],
   });
 
   static Future<AccData> load() async {
@@ -61,6 +63,7 @@ class AccData {
       ledger: r[4],
       objects: r[5],
       lines: await Repo.linesOf(need),
+      purchases: await Repo.allDocs('purchases').catchError((_) => <Rec>[]),
     );
   }
 

@@ -47,6 +47,23 @@ const kindNames = {'part': 'Материал', 'work': 'Работа', 'trip': '
 const partStatuses = ['order', 'transit', 'stock'];
 const partStatusNames = {'order': 'Заказать', 'transit': 'Доставляется', 'stock': 'На складе'};
 const partStatusIcons = {'order': '🔴', 'transit': '🟡', 'stock': '🟢'};
+
+/// Действия снабжения — подпись под материалом и строка в «Закупках».
+const purchaseActNames = {
+  'ordered': 'заказал',
+  'bought': 'купил',
+  'received': 'принял',
+  'writeoff': 'списал',
+};
+
+/// «Алексей · купил 30.12» — кто и когда последним сдвинул материал.
+String? partSign(Rec l) {
+  final act = l['pAct'] as String?;
+  if (act == null || l['pBy'] == null) return null;
+  final d = DateTime.tryParse('${l['pAt'] ?? ''}');
+  final when = d == null ? '' : ' ${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}';
+  return '${l['pBy']} · ${purchaseActNames[act] ?? act}$when';
+}
 String partStatus(Rec l) => (l['pstatus'] as String?) ?? 'order';
 
 /// Сколько заказано (закупается) — не меньше, чем в наряде. Лишнее после закрытия уходит на склад.
@@ -764,12 +781,14 @@ class Repo {
   static Future<void> savePersonal(String email, Map<String, dynamic> v) async {
     if (email.isEmpty) return;
     await col('users').doc(email).set({...v, 'updatedAt': nowIso()}, SetOptions(merge: true));
+    if (email == currentUser && '${v['name'] ?? ''}'.trim().isNotEmpty) currentName = '${v['name']}';
   }
 
   static Future<void> pullPersonal(String email) async {
     if (email.isEmpty) return;
     try {
       final u = await user(email);
+      if ('${u?['name'] ?? ''}'.trim().isNotEmpty) currentName = '${u!['name']}';
       if (u?['prefs'] is Map) Settings.instance.applyPersonal(Map<String, dynamic>.from(u!['prefs'] as Map));
     } catch (_) {}
   }
@@ -1131,6 +1150,127 @@ class Repo {
     }
     return id;
   }
+
+  // ───────── снабжение: покупки, поставщики ─────────
+  /// Имя для подписи под действием («Алексей · купил 30.12»). Берётся из профиля, иначе из почты.
+  static String currentName = '';
+  static String get whoName {
+    if (currentName.trim().isNotEmpty) return currentName.trim();
+    final e = currentUser;
+    return e.isEmpty ? '—' : e.split('@').first;
+  }
+
+  /// Какое действие означает смена статуса материала: заказал / купил / принял (или ничего).
+  static String? partAct(String from, String to) {
+    if (from == to) return null;
+    if (to == 'transit') return 'ordered';
+    if (to == 'stock') return from == 'transit' ? 'received' : 'bought';
+    return null;
+  }
+
+  /// Сменить статус материала (строки наряда или склада) и записать это в «Закупки».
+  /// [qty] — сколько купили: больше, чем нужно в наряд, — остаток сразу на склад.
+  static Future<void> setPartStatus(String? orderId, Rec x, String to, {double? qty, String? supplier}) async {
+    final from = partStatus(x);
+    final act = partAct(from, to);
+    final sign = {'pBy': whoName, 'pAct': act, 'pAt': nowIso()};
+    String? orderNoS, customer;
+    var inOrder = toD(x['qty']);
+    if (orderId == null) {
+      updateStock(x['id'] as String, {'pstatus': to, if (act != null) ...sign});
+    } else {
+      final o = await order(orderId);
+      orderNoS = o == null ? null : orderNo(o);
+      customer = o?['customerName'] as String?;
+      final v = <String, dynamic>{'pstatus': to, if (act != null) ...sign};
+      if (to == 'stock' && qty != null && qty > inOrder + 0.0001) {
+        // купили больше, чем нужно в наряд: остаток — на склад сразу
+        addStock({
+          'description': x['description'],
+          'qty': qty - inOrder,
+          'buyPrice': x['buyPrice'],
+          'pstatus': 'stock',
+          'fromOrder': orderNoS,
+          ...sign,
+        });
+        v['orderQty'] = null;
+      }
+      updateLine(orderId, x['id'] as String, v, recalc: false);
+    }
+    if (act == null) return;
+    logPurchase(
+      act: act,
+      description: '${x['description'] ?? ''}',
+      qty: qty ?? (orderId == null ? toD(x['qty']) : orderQty(x)),
+      orderId: orderId,
+      orderNo: orderNoS,
+      customerName: customer,
+      inOrder: orderId == null ? null : inOrder,
+      supplier: supplier,
+    );
+  }
+
+  /// Покупка впрок — сразу на склад, без наряда.
+  static String buyToStock(String description, double qty, {String? supplier, String? comment}) {
+    final id = addStock({
+      'description': description.trim(),
+      'qty': qty,
+      'pstatus': 'stock',
+      'comment': comment,
+      'pBy': whoName,
+      'pAct': 'bought',
+      'pAt': nowIso(),
+    });
+    logPurchase(act: 'bought', description: description.trim(), qty: qty, supplier: supplier);
+    return id;
+  }
+
+  /// Списать со склада (брак, потеря…) — тоже в журнал.
+  static void writeOff(Rec item, double qty, String reason) {
+    final have = toD(item['qty']);
+    if (have - qty <= 0.0001) {
+      deleteStock(item['id'] as String);
+    } else {
+      updateStock(item['id'] as String, {'qty': have - qty});
+    }
+    logPurchase(act: 'writeoff', description: '${item['description']}', qty: qty, note: reason);
+  }
+
+  static String logPurchase({
+    required String act,
+    required String description,
+    required double qty,
+    String? orderId,
+    String? orderNo,
+    String? customerName,
+    double? inOrder,
+    String? supplier,
+    String? note,
+  }) =>
+      _create(col('purchases'), {
+        'date': nowIso(),
+        'act': act,
+        'by': currentUser,
+        'byName': whoName,
+        'description': description,
+        'qty': qty,
+        'inOrder': inOrder,
+        'orderId': orderId,
+        'orderNo': orderNo,
+        'customerName': customerName,
+        'supplier': supplier,
+        'amount': null,
+        'note': note,
+      });
+
+  static Future<List<Rec>> purchases() async => _sortBy(await _list(col('purchases')), 'date', desc: true);
+  static void updatePurchase(String id, Map<String, dynamic> v) => _upd(col('purchases').doc(id), v);
+  static void deletePurchase(String id) => _softDelete(col('purchases').doc(id));
+
+  static Future<List<Rec>> suppliers() async => _sortBy(await _list(col('suppliers')), 'name');
+  static String addSupplier(Map<String, dynamic> v) => _create(col('suppliers'), {'name': '', 'phone': null, 'note': null, ...v});
+  static void updateSupplier(String id, Map<String, dynamic> v) => _upd(col('suppliers').doc(id), v);
+  static void deleteSupplier(String id) => _softDelete(col('suppliers').doc(id));
 
   /// Все неустановленные материалы: из открытых нарядов и со склада.
   static Future<List<Rec>> partsOverview() async {

@@ -6,7 +6,7 @@ import '../help.dart';
 import '../help_text.dart';
 import '../widgets.dart';
 
-const appVersion = '0.23';
+const appVersion = '0.24';
 
 /// Текст с разметкой инструкции: жирный и ссылки на глоссарий.
 class HelpText extends StatelessWidget {
@@ -123,9 +123,20 @@ class _HelpScreenState extends State<HelpScreen> {
 }
 
 /// Глава инструкции с переходом «Назад» / «Далее».
+/// Открыть справку сразу на нужной главе (по началу названия, например «5.»)
+/// и, если задан, на подзаголовке внутри главы («Счета»). Не нашлась — оглавление.
+void openHelpAt(BuildContext context, String chapterPrefix, {String? heading}) {
+  final i = helpChapters.indexWhere((c) => c.title.startsWith(chapterPrefix));
+  Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (_) => i < 0 ? const HelpScreen() : HelpChapterScreen(index: i, heading: heading)));
+}
+
 class HelpChapterScreen extends StatelessWidget {
   final int index;
-  const HelpChapterScreen({super.key, required this.index});
+  final String? heading;
+  const HelpChapterScreen({super.key, required this.index, this.heading});
 
   @override
   Widget build(BuildContext context) {
@@ -135,10 +146,16 @@ class HelpChapterScreen extends StatelessWidget {
       final (type, level, text, n) = b;
       switch (type) {
         case 'h':
-          return Padding(
+          final h = Padding(
             padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
             child: HelpText(text, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
           );
+          // подзаголовок, про который спросили «?», — прокрутить к нему и подсветить
+          if (heading != null && text.startsWith(heading!)) {
+            return _ScrollHere(
+                child: ColoredBox(color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: .5), child: h));
+          }
+          return h;
         case 'li':
         case 'ol':
           return Padding(
@@ -239,4 +256,25 @@ class _GlossaryScreenState extends State<GlossaryScreen> {
       ),
     );
   }
+}
+
+/// Прокручивает список так, чтобы этот блок оказался вверху экрана.
+class _ScrollHere extends StatefulWidget {
+  final Widget child;
+  const _ScrollHere({required this.child});
+  @override
+  State<_ScrollHere> createState() => _ScrollHereState();
+}
+
+class _ScrollHereState extends State<_ScrollHere> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 300));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

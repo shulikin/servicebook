@@ -414,4 +414,57 @@ void main() {
     expect(await Repo.purgeInvoice(id), isNull);
     expect((await Repo.col('invoices').doc(id).get()).exists, isFalse);
   });
+
+  test('снабжение: купил больше, чем нужно в наряд — остаток на склад, запись видна в «Закупках»', () async {
+    Repo.currentName = 'Алексей';
+    final (c, _) = await makeCustomer('Бета');
+    final oid = await makeOrder(c);
+    final lid = await addLine(oid, {'kind': 'part', 'description': 'Болт М8', 'qty': 2, 'price': 1});
+    final line = (await Repo.lines(oid)).firstWhere((l) => l['id'] == lid);
+    await Repo.setPartStatus(oid, line, 'stock', qty: 10, supplier: 'Дидубе');
+    await settle();
+    final after = (await Repo.lines(oid)).firstWhere((l) => l['id'] == lid);
+    expect(partStatus(after), 'stock');
+    expect(partSign(after), startsWith('Алексей · купил'));
+    final stock = await Repo.stock();
+    expect(stock.single['description'], 'Болт М8');
+    expect(stock.single['qty'], 8);
+    final p = (await Repo.purchases()).single;
+    expect(p['act'], 'bought');
+    expect(p['qty'], 10);
+    expect(p['inOrder'], 2);
+    expect(p['supplier'], 'Дидубе');
+    expect(p['amount'], isNull); // сумму вписывает бухгалтер
+  });
+
+  test('снабжение: заказал → принял, покупка впрок, списание', () async {
+    final (c, _) = await makeCustomer('Гамма');
+    final oid = await makeOrder(c);
+    final lid = await addLine(oid, {'kind': 'part', 'description': 'Щётки', 'qty': 1, 'price': 5});
+    var l = (await Repo.lines(oid)).firstWhere((x) => x['id'] == lid);
+    await Repo.setPartStatus(oid, l, 'transit');
+    await settle();
+    l = (await Repo.lines(oid)).firstWhere((x) => x['id'] == lid);
+    await Repo.setPartStatus(oid, l, 'stock');
+    await settle();
+    final acts = (await Repo.purchases()).map((p) => p['act']).toSet();
+    expect(acts, {'ordered', 'received'});
+    final id = Repo.buyToStock('Изолента', 5);
+    await settle();
+    final item = (await Repo.stock()).firstWhere((x) => x['id'] == id);
+    Repo.writeOff(item, 2, 'брак');
+    await settle();
+    expect((await Repo.stock()).firstWhere((x) => x['id'] == id)['qty'], 3);
+    expect((await Repo.purchases()).where((p) => p['act'] == 'writeoff').single['note'], 'брак');
+  });
+
+  testWidgets('ПК: снабженец — заявки, склад, поставщики, закупки', (t) async {
+    await pumpPc(t, {Role.supply});
+    for (final s in ['Заявки', 'Склад', 'Поставщики', 'Закупки']) {
+      await t.tap(find.text(s).first);
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Закупки'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
 }

@@ -79,6 +79,28 @@ List<int> buildMonthXlsx(AccData d, int year, int month) {
   }
   sp.appendRow([_t('Итого'), null, null, null, null, _n(tpay)]);
 
+  // закупки материалов за месяц: кто, что, куда, сколько заплатили (сумму вписывает бухгалтер)
+  final sz = ex['Закупки'];
+  head(sz, ['Дата', 'Кто', 'Действие', 'Материал', 'Кол-во', 'Наряд', 'Где купили', 'Сумма, ₾', 'Пометка']);
+  final key = '$year-${month.toString().padLeft(2, '0')}';
+  double tz = 0;
+  for (final x in d.purchases.where((x) => alive(x) && '${x['date'] ?? ''}'.startsWith(key)).toList()
+    ..sort((a, b) => '${a['date']}'.compareTo('${b['date']}'))) {
+    tz += toD(x['amount']);
+    sz.appendRow([
+      _t(fmtDate(x['date'] as String?)),
+      _t(x['byName']),
+      _t(purchaseActNames[x['act']] ?? x['act']),
+      _t(x['description']),
+      _n(toD(x['qty'])),
+      _t(x['orderNo'] ?? 'склад'),
+      _t(x['supplier']),
+      x['amount'] == null ? null : _n(toD(x['amount'])),
+      _t(x['note']),
+    ]);
+  }
+  sz.appendRow([_t('Итого'), null, null, null, null, null, null, _n(tz), null]);
+
   final sc = ex['Взаиморасчёты'];
   head(sc, ['Заказчик', 'Начислено, ₾', 'Оплачено, ₾', 'Баланс, ₾', 'Лимит, ₾', 'Выставлено счетов, ₾']);
   for (final c in auditCustomers(d)) {

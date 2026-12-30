@@ -295,9 +295,16 @@ class _OrderScreenState extends State<OrderScreen> {
         'comment': comment.text.trim().isEmpty ? null : comment.text.trim(),
       };
       if (line == null) {
-        Repo.addLine(id, v);
+        final nid = Repo.addLine(id, v);
+        // материал сразу «купил»/«заказал» — подпись и запись в «Закупки»
+        if (isPart && status != 'order') {
+          await Repo.setPartStatus(id, {...v, 'id': nid, 'pstatus': 'order'}, status);
+        }
       } else {
         Repo.updateLine(id, line['id'] as String, v);
+        if (isPart && Repo.partAct(partStatus(line), status) != null) {
+          await Repo.setPartStatus(id, {...line, ...v, 'pstatus': partStatus(line)}, status);
+        }
       }
     }
     _changed();
@@ -351,7 +358,14 @@ class _OrderScreenState extends State<OrderScreen> {
       for (final st in partStatuses) ('${partStatusIcons[st]} ${partStatusNames[st]}', st),
     ]);
     if (v == null) return;
-    Repo.updateLine(id, l['id'] as String, {'pstatus': v}, recalc: false);
+    double? q;
+    if (v == 'stock' && partStatus(l) != 'stock') {
+      if (!mounted) return;
+      // купили больше, чем нужно в наряд, — остаток сразу на склад
+      q = await askNumber(context, 'Сколько купили? В наряд нужно ${numStr(toD(l['qty']))}', initial: orderQty(l));
+      if (q == null || q <= 0) return;
+    }
+    await Repo.setPartStatus(id, l, v, qty: q);
     _changed();
   }
 
@@ -770,6 +784,7 @@ class _OrderScreenState extends State<OrderScreen> {
             : '${numStr(toD(l['qty']))} × ${money(toD(l['price']))}',
         if (isPart && spareQty(l) > 0) 'заказано ${numStr(orderQty(l))}, ${numStr(spareQty(l))} — на склад',
         if (isPart && l['buyPrice'] != null) 'закупка ${money(toD(l['buyPrice']))} 🔒',
+        if (isPart && partSign(l) != null) partSign(l)!,
         if (l['warrantyMonths'] != null) 'гарантия ${l['warrantyMonths']} мес.',
       ];
       return ListTile(

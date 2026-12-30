@@ -394,4 +394,24 @@ void main() {
     expect(find.text('Инструкция'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
+
+  test('заявка «забыл пароль»: видна администратору, после ответа закрывается', () async {
+    await Repo.requestPassword(' Rem@Y.ge ');
+    var l = await Repo.requests();
+    expect(l.single['email'], 'rem@y.ge');
+    await Repo.closeRequest(l.single['id'] as String, 'письмо отправлено');
+    l = await Repo.requests();
+    expect(l, isEmpty);
+  });
+
+  test('удалённый счёт можно удалить навсегда, действующий — нельзя', () async {
+    final (c, _) = await makeCustomer('Альфа');
+    final id = Repo.createFree(c, 'Работа', 100);
+    await settle();
+    expect(await Repo.purgeInvoice(id), isNotNull);
+    await Repo.deleteInvoiceFull(id);
+    await settle();
+    expect(await Repo.purgeInvoice(id), isNull);
+    expect((await Repo.col('invoices').doc(id).get()).exists, isFalse);
+  });
 }

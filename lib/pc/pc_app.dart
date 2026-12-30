@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../audit.dart';
 import '../commands.dart';
 import '../pc_split.dart';
+import '../profile_sync.dart';
 import '../repo.dart';
 import '../roles.dart';
 import '../screens/calendar.dart';
@@ -23,7 +24,7 @@ import '../widgets.dart';
 import 'acc_pages.dart';
 import 'admin_pages.dart';
 
-const pcVersion = '0.21';
+const pcVersion = '0.23';
 
 class PcApp extends StatelessWidget {
   const PcApp({super.key});
@@ -69,6 +70,7 @@ class _PcRootState extends State<PcRoot> {
   Role? _role;
   final _tab = {Role.repair: 0, Role.accountant: 0, Role.admin: 0};
   Timer? _timer;
+  String? _photo;
   AccData? _d;
   Object? _err;
   bool _busy = false;
@@ -115,6 +117,8 @@ class _PcRootState extends State<PcRoot> {
       // личные настройки вида — свои у каждого; тарифы и реквизиты — общие
       await Repo.pullPersonal(Repo.currentUser);
       watchPersonal();
+      final photo = await syncGoogleProfile();
+      if (mounted && photo != null) setState(() => _photo = photo);
       await _sync();
       _timer = Timer.periodic(const Duration(minutes: 1), (_) => _sync());
     }
@@ -171,7 +175,7 @@ class _PcRootState extends State<PcRoot> {
         title: Row(children: [
           const Icon(Icons.menu_book),
           const SizedBox(width: 10),
-          Text('ServiceBook $pcVersion', style: const TextStyle(fontWeight: FontWeight.w800)),
+          const Text('ServiceBook $pcVersion', style: TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(width: 24),
           // переключатель роли
           Container(
@@ -278,6 +282,7 @@ class _PcRootState extends State<PcRoot> {
           CircleAvatar(
             radius: 14,
             backgroundColor: Colors.white,
+            foregroundImage: _photo == null ? null : NetworkImage(_photo!),
             child: Text(letter, style: TextStyle(color: roleColors[_role]!, fontWeight: FontWeight.w800)),
           ),
           const SizedBox(width: 8),

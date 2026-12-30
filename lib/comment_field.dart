@@ -25,10 +25,14 @@ class Dictation {
 
   static Future<void> start(void Function(String words, bool done) onWords) async {
     await _stt.listen(
-      localeId: _locale,
-      listenFor: const Duration(minutes: 2),
-      pauseFor: const Duration(seconds: 5),
-      listenOptions: SpeechListenOptions(listenMode: ListenMode.dictation, partialResults: true, cancelOnError: true),
+      listenOptions: SpeechListenOptions(
+        localeId: _locale,
+        listenFor: const Duration(minutes: 2),
+        pauseFor: const Duration(seconds: 5),
+        listenMode: ListenMode.dictation,
+        partialResults: true,
+        cancelOnError: true,
+      ),
       onResult: (SpeechRecognitionResult r) => onWords(r.recognizedWords, r.finalResult),
     );
   }

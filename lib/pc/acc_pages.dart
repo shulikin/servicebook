@@ -362,7 +362,7 @@ class InvoicesPage extends StatefulWidget {
 }
 
 class _InvoicesPageState extends State<InvoicesPage> {
-  String _mode = 'all';
+  String _mode = 'current'; // по умолчанию — счета, по которым нужно действие
   String _q = '';
 
   Future<void> _newFree() async {
@@ -382,17 +382,40 @@ class _InvoicesPageState extends State<InvoicesPage> {
     await widget.reload();
   }
 
+  /// Очистить корзину: все удалённые счета — навсегда (кроме тех, где ещё что-то привязано).
+  Future<void> _purgeAll(List<InvAudit> list) async {
+    if (!await confirm(context,
+        'Удалить навсегда все счета в корзине (${list.length})? Вернуть их будет нельзя. В «Изменениях» останутся записи.')) {
+      return;
+    }
+    var done = 0;
+    final left = <String>[];
+    for (final a in list) {
+      final err = await Repo.purgeInvoice(a.id);
+      if (err == null) {
+        done++;
+      } else {
+        left.add('№ ${invoiceNo(a.inv)}: $err');
+      }
+    }
+    if (mounted) toast(context, 'Удалено навсегда: $done${left.isEmpty ? '' : '. Осталось: ${left.join('; ')}'}');
+    await widget.reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = widget.data;
     final all = auditInvoices(d);
     final active = all.where((a) => !a.deleted).toList();
     final problems = active.where((a) => a.hasProblems).toList();
-    final unpaid = active.where((a) => a.paid < a.total - 0.004).toList();
+    // текущие: не оплачены полностью или с замечаниями — по ним нужно движение
+    final current = active.where((a) => a.paid < a.total - 0.004 || a.hasProblems).toList();
+    final paid = active.where((a) => a.paid >= a.total - 0.004 && !a.hasProblems).toList();
     final deleted = all.where((a) => a.deleted).toList();
     final list = (switch (_mode) {
+      'current' => current,
+      'paid' => paid,
       'problems' => problems,
-      'unpaid' => unpaid,
       'deleted' => deleted,
       _ => active,
     })
@@ -408,20 +431,29 @@ class _InvoicesPageState extends State<InvoicesPage> {
           selected: _mode,
           onSelected: (v) => setState(() => _mode = v),
           items: [
-            StatusChip('all', Icons.format_list_bulleted, 'Все действующие', active.length),
-            StatusChip('unpaid', Icons.schedule, 'Не оплачены', unpaid.length,
+            StatusChip('current', Icons.schedule, 'Текущие: не оплачены или с замечаниями', current.length,
                 fg: const Color(0xFF1565C0), bg: const Color(0x221565C0)),
+            StatusChip('paid', Icons.check_circle_outline, 'Оплаченные', paid.length,
+                fg: const Color(0xFF2E7D32), bg: const Color(0x222E7D32)),
             StatusChip('problems', Icons.warning_amber_rounded, 'С замечаниями', problems.length,
                 fg: sevColor(context, Sev.bad), bg: cs.errorContainer.withValues(alpha: .5)),
-            StatusChip('deleted', Icons.delete_outline, 'Удалённые', deleted.length),
+            StatusChip('all', Icons.format_list_bulleted, 'Все действующие', active.length),
+            StatusChip('deleted', Icons.delete_outline, 'Корзина', deleted.length),
           ],
         ),
         actions: [
+          if (_mode == 'deleted' && deleted.isNotEmpty)
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: cs.error),
+              onPressed: () => _purgeAll(deleted),
+              icon: const Icon(Icons.delete_forever_outlined),
+              label: const Text('Очистить корзину'),
+            ),
           OutlinedButton.icon(onPressed: _newFree, icon: const Icon(Icons.add), label: const Text('Произвольный счёт')),
         ],
       ),
       PageNote('Счетов: ${active.length} на ${money(active.fold<double>(0, (s, a) => s + a.total))}'
-          ' · не оплачено ${money(unpaid.fold<double>(0, (s, a) => s + a.total - a.paid))}'),
+          ' · не оплачено ${money(active.fold<double>(0, (s, a) => s + (a.total > a.paid ? a.total - a.paid : 0.0)))}'),
       TableBox(
         empty: _mode == 'problems' ? 'Замечаний нет — счета в порядке' : 'Счетов нет',
         columns: const [

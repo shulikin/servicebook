@@ -1,0 +1,53 @@
+# После каждого коммита в main GitHub сам собирает веб-версию и выкладывает её на servicebook.shulikin.com.
+# Нужны секреты репозитория (Settings → Secrets and variables → Actions):
+#   FIREBASE_OPTIONS  — содержимое lib/firebase_options.dart в base64 (на GitHub этого файла нет)
+#   DEPLOY_HOST       — 93.188.187.42
+#   DEPLOY_KEY        — закрытый ключ, его выводит server_setup.sh
+#   DEPLOY_KNOWN_HOSTS — строка ключа сервера, её тоже выводит server_setup.sh
+name: Веб-версия на сервер
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch: # кнопка «Run workflow» — выложить вручную
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Ключи Firebase
+        env:
+          FIREBASE_OPTIONS: ${{ secrets.FIREBASE_OPTIONS }}
+        run: echo "$FIREBASE_OPTIONS" | base64 -d > lib/firebase_options.dart
+
+      - name: Папка web (её нет в репозитории)
+        run: |
+          flutter create --org ge.shulikin --project-name servicebook --platforms web .
+          rm -f test/widget_test.dart
+
+      - name: Сборка
+        run: |
+          flutter pub get
+          flutter build web -t lib/main_pc.dart --release
+
+      - name: На сервер
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          echo "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          rsync -az --delete -e "ssh -i ~/.ssh/deploy" build/web/ "aleksey@$DEPLOY_HOST:/var/www/servicebook/"

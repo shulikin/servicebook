@@ -697,6 +697,22 @@ class Repo {
 
   static Future<List<Rec>> changes() async => _sortBy(await allDocs('changes'), 'at', desc: true);
 
+  /// Заявка администратору «забыл пароль» — можно оставить, не входя в программу.
+  static Future<void> requestPassword(String email) =>
+      col('requests').add({'kind': 'password', 'email': email.trim().toLowerCase(), 'at': nowIso(), 'status': 'new'});
+
+  /// Открытые заявки — для администратора.
+  static Future<List<Rec>> requests() async {
+    final s = await col('requests').where('status', isEqualTo: 'new').get();
+    final l = [for (final d in s.docs) _rec(d)];
+    l.sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
+    return l;
+  }
+
+  static Future<void> closeRequest(String id, String result) => col('requests')
+      .doc(id)
+      .update({'status': 'done', 'result': result, 'doneBy': currentUser, 'doneAt': nowIso()});
+
   static Future<Rec?> user(String email) async {
     final d = await col('users').doc(email).get();
     return d.exists ? _rec(d) : null;
@@ -704,10 +720,17 @@ class Repo {
 
   static Future<List<Rec>> users() async => _sortBy(await allDocs('users'), 'email');
 
-  static Future<void> saveUser(String email, {required List<String> roles, bool active = true, String? name}) =>
-      col('users').doc(email).set(
-          {'email': email, 'roles': roles, 'active': active, 'name': name, 'updatedAt': nowIso()},
-          SetOptions(merge: true));
+  /// [login] — как входит: 'google' или 'password'.
+  static Future<void> saveUser(String email,
+          {required List<String> roles, bool active = true, String? name, String? login}) =>
+      col('users').doc(email).set({
+        'email': email,
+        'roles': roles,
+        'active': active,
+        'name': name,
+        if (login != null) 'login': login,
+        'updatedAt': nowIso(),
+      }, SetOptions(merge: true));
 
   /// Общие настройки (реквизиты) — одни на телефоне и на ПК.
   static Future<Rec?> config() async {
@@ -930,6 +953,32 @@ class Repo {
       }
     }
     logChange('invoice', id, 'Счёт № ${invoiceNo(inv)} на ${money(invoiceTotal(inv))} удалён${why == null ? '' : ': $why'}');
+  }
+
+  /// Удалить счёт навсегда — только уже удалённый и без действующих оплат.
+  /// Вместе с ним стираются его удалённые начисления и удалённые оплаты. null — готово, иначе причина.
+  static Future<String?> purgeInvoice(String id) async {
+    final d = await col('invoices').doc(id).get();
+    if (!d.exists) return null;
+    final inv = _rec(d);
+    if (inv['deleted'] != true) return 'Сначала удалите счёт обычным способом';
+    final pays = (await col('payments').where('invoiceId', isEqualTo: id).get()).docs;
+    if (pays.any((p) => p.data()['deleted'] != true)) {
+      return 'К счёту привязаны оплаты — сначала удалите их или перенесите на баланс';
+    }
+    final led = (await col('ledger').where('invoiceId', isEqualTo: id).get()).docs;
+    if (led.any((x) => x.data()['deleted'] != true)) return 'По счёту есть действующее начисление';
+    final b = _fs.batch();
+    for (final p in pays) {
+      b.delete(p.reference);
+    }
+    for (final x in led) {
+      b.delete(x.reference);
+    }
+    b.delete(d.reference);
+    await b.commit();
+    logChange('invoice', id, 'Счёт № ${invoiceNo(inv)} на ${money(invoiceTotal(inv))} удалён навсегда');
+    return null;
   }
 
   /// Вернуть удалённый счёт (у промежуточного — замочки и начисление тоже).

@@ -8,6 +8,7 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'commands.dart';
 import 'firebase_options.dart'; // создаётся командой: flutterfire configure
+import 'profile_sync.dart';
 import 'repo.dart';
 import 'roles.dart';
 import 'screens/calendar.dart';
@@ -138,6 +139,7 @@ class _RoleGateState extends State<RoleGate> {
     super.initState();
     // тема, шрифт, цвет — у каждого свои, хранятся в облаке
     Repo.pullPersonal(normEmail(widget.email)).then((_) => watchPersonal());
+    syncGoogleProfile(); // имя и фото из Google, если вход через Google
   }
 
   @override

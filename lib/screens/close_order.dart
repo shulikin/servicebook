@@ -238,7 +238,8 @@ class _CloseOrderScreenState extends State<CloseOrderScreen> {
                   final path = await takePhoto(o);
                   if (path == null) return;
                   Repo.addPhoto(id, path, caption: 'Пломба ${e['name']}');
-                  if (mounted) toast(context, 'Фото пломбы сохранено в наряде');
+                  if (!context.mounted) return;
+                  toast(context, 'Фото пломбы сохранено в наряде');
                 },
               ),
             ]),

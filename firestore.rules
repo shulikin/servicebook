@@ -19,12 +19,20 @@ service cloud.firestore {
       allow write: if has('admin');
       // свои личные настройки (вид, имя, телефон) человек меняет сам
       allow update: if signed() && e == email()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prefs', 'name', 'phone', 'updatedAt']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prefs', 'name', 'phone', 'photo', 'updatedAt']);
     }
     // журнал изменений — только дописывать
     match /changes/{id} {
       allow read: if has('accountant') || has('admin');
       allow create: if work() || has('admin');
+    }
+    // заявки администратору («забыл пароль») — оставить можно и без входа, читает и закрывает администратор
+    match /requests/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['kind', 'email', 'at', 'status'])
+        && request.resource.data.kind == 'password'
+        && request.resource.data.status == 'new'
+        && request.resource.data.email is string && request.resource.data.email.size() < 120;
+      allow read, update: if has('admin');
     }
     // общие настройки (реквизиты)
     match /config/{id} {
@@ -55,6 +63,7 @@ service cloud.firestore {
       allow read: if work();
       allow create, update: if has('accountant')
         || (has('repair') && request.resource.data.kind == 'charge');
+      allow delete: if has('accountant');
     }
   }
 }

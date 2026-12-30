@@ -6,6 +6,7 @@ import '../roles.dart';
 import '../screens/settings_screen.dart';
 import '../settings.dart';
 import '../widgets.dart';
+import 'admin_auth.dart';
 import 'common.dart';
 
 class UsersPage extends StatefulWidget {
@@ -16,14 +17,70 @@ class UsersPage extends StatefulWidget {
 
 class _UsersPageState extends State<UsersPage> {
   late Future<List<Rec>> _users = Repo.users();
+  late Future<List<Rec>> _req = Repo.requests().catchError((_) => <Rec>[]);
 
-  void _reload() => setState(() => _users = Repo.users());
+  void _reload() => setState(() {
+        _users = Repo.users();
+        _req = Repo.requests().catchError((_) => <Rec>[]);
+      });
+
+  /// Заявки «забыл пароль»: отправить письмо для нового пароля или закрыть.
+  Widget _requests() => FutureBuilder<List<Rec>>(
+        future: _req,
+        builder: (context, snap) {
+          final l = snap.data ?? const <Rec>[];
+          if (l.isEmpty) return const SizedBox.shrink();
+          return Card(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            color: Theme.of(context).colorScheme.tertiaryContainer,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text('Заявки (${l.length})', style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+              for (final r in l)
+                ListTile(
+                  leading: const Icon(Icons.lock_reset),
+                  title: Text('Забыл пароль: ${r['email']}'),
+                  subtitle: Text(fmtDate(r['at'] as String?)),
+                  trailing: Wrap(spacing: 8, children: [
+                    FilledButton(
+                      onPressed: () async {
+                        final e = '${r['email']}';
+                        final err = await sendPasswordReset(e);
+                        if (!context.mounted) return;
+                        if (err != null) {
+                          toast(context, err);
+                          return;
+                        }
+                        await Repo.closeRequest(r['id'] as String, 'письмо отправлено');
+                        Repo.logChange('user', e, 'Сброс пароля по заявке: $e');
+                        if (context.mounted) toast(context, 'Письмо для нового пароля отправлено на $e');
+                        _reload();
+                      },
+                      child: const Text('Отправить письмо'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await Repo.closeRequest(r['id'] as String, 'закрыто');
+                        _reload();
+                      },
+                      child: const Text('Закрыть'),
+                    ),
+                  ]),
+                ),
+            ]),
+          );
+        },
+      );
 
   Future<void> _edit(Rec? u) async {
     final email = TextEditingController(text: u?['email'] as String? ?? '');
     final name = TextEditingController(text: u?['name'] as String? ?? '');
+    final pass = TextEditingController();
     final roles = <String>{...List<String>.from(u?['roles'] as List? ?? [])};
     var active = u?['active'] != false;
+    var login = u?['login'] as String? ?? 'google';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -32,13 +89,41 @@ class _UsersPageState extends State<UsersPage> {
           content: SizedBox(
             width: 440,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const DlgTitle('Как входит'),
+              RadioGroup<String>(
+                groupValue: login,
+                onChanged: (v) => setD(() => login = v ?? login),
+                child: const Row(children: [
+                  Expanded(child: RadioListTile<String>(dense: true, value: 'google', title: Text('Через Google'))),
+                  Expanded(child: RadioListTile<String>(dense: true, value: 'password', title: Text('По паролю'))),
+                ]),
+              ),
               TextField(
                 controller: email,
                 enabled: u == null,
-                decoration: const InputDecoration(labelText: 'Почта (ей входят в программу)'),
+                decoration: InputDecoration(
+                  labelText: login == 'google' ? 'Почта Google-аккаунта' : 'Почта',
+                  helperText: login == 'google'
+                      ? 'Тот адрес, которым человек входит в Google (например …@gmail.com)'
+                      : 'Ей человек будет входить вместе с паролем',
+                ),
               ),
               const SizedBox(height: 8),
-              TextField(controller: name, decoration: const InputDecoration(labelText: 'Имя')),
+              TextField(
+                  controller: name,
+                  decoration: InputDecoration(
+                      labelText: 'Имя',
+                      helperText: login == 'google' ? 'Пусто — подставится из Google при первом входе' : null)),
+              if (u == null && login == 'password') ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pass,
+                  decoration: const InputDecoration(
+                    labelText: 'Пароль для входа',
+                    helperText: 'Минимум 6 символов. Сменить его человек сможет в «Моих настройках»',
+                  ),
+                ),
+              ],
               const DlgTitle('Роли'),
               for (final r in Role.values)
                 CheckboxListTile(
@@ -53,9 +138,26 @@ class _UsersPageState extends State<UsersPage> {
                 onChanged: (v) => setD(() => active = v),
                 title: const Text('Доступ открыт'),
               ),
+              if (u != null && login == 'password')
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.lock_reset),
+                    label: const Text('Сбросить пароль — отправить письмо'),
+                    onPressed: () async {
+                      final err = await sendPasswordReset(email.text);
+                      if (ctx.mounted) {
+                        toast(ctx, err ?? 'Письмо со ссылкой для нового пароля отправлено на ${email.text}');
+                      }
+                      if (err == null) Repo.logChange('user', email.text, 'Сброс пароля: ${email.text}');
+                    },
+                  ),
+                ),
               const SizedBox(height: 8),
-              const Text('Человек входит с этой почтой: в приложении — «Создать учётную запись», '
-                  'дальше — свой пароль.'),
+              Text(login == 'google'
+                  ? 'Человек нажимает «Войти через Google» и выбирает этот аккаунт. Пароль не нужен.'
+                  : 'Сменить пароль человек может сам: «Мои настройки» → «Сменить пароль». '
+                      'Забыл — придёт заявка вверх этой страницы.'),
             ]),
           ),
           actions: [
@@ -71,7 +173,20 @@ class _UsersPageState extends State<UsersPage> {
       if (mounted) toast(context, 'Нужна почта');
       return;
     }
-    await Repo.saveUser(e, roles: roles.toList(), active: active, name: name.text.trim().isEmpty ? null : name.text.trim());
+    if (u == null && login == 'password') {
+      if (pass.text.length < 6) {
+        if (mounted) toast(context, 'Задайте пароль — минимум 6 символов');
+        return;
+      }
+      final err = await createLogin(e, pass.text);
+      if (err != null && mounted) toast(context, err);
+      if (err != null && !err.startsWith('Вход для этой почты уже есть')) return;
+    }
+    await Repo.saveUser(e,
+        roles: roles.toList(),
+        active: active,
+        login: login,
+        name: name.text.trim().isEmpty ? (u?['name'] as String?) : name.text.trim());
     Repo.logChange('user', e,
         'Пользователь $e: ${roles.map((r) => roleNames[roleByName(r)] ?? r).join(', ')}${active ? '' : ' (отключён)'}');
     _reload();
@@ -87,6 +202,7 @@ class _UsersPageState extends State<UsersPage> {
           PageHead(title: 'Пользователи', actions: [
             FilledButton.icon(onPressed: () => _edit(null), icon: const Icon(Icons.person_add_alt), label: const Text('Добавить')),
           ]),
+          _requests(),
           const PageNote('$ownerEmail — владелец: все роли всегда, изменить нельзя.'),
           if (snap.hasError) PageNote('Не удалось прочитать: ${snap.error}'),
           TableBox(
@@ -94,6 +210,7 @@ class _UsersPageState extends State<UsersPage> {
             columns: const [
               DataColumn(label: Text('Почта')),
               DataColumn(label: Text('Имя')),
+              DataColumn(label: Text('Вход')),
               DataColumn(label: Text('Роли')),
               DataColumn(label: Text('Доступ')),
             ],
@@ -102,6 +219,7 @@ class _UsersPageState extends State<UsersPage> {
                 DataRow(onSelectChanged: (_) => _edit(u), cells: [
                   DataCell(Text('${u['email'] ?? u['id']}', style: const TextStyle(fontWeight: FontWeight.w700))),
                   DataCell(Text('${u['name'] ?? ''}')),
+                  DataCell(Text(switch (u['login']) { 'password' => 'пароль', 'google' => 'Google', _ => '—' })),
                   DataCell(Wrap(spacing: 6, children: [
                     for (final r in List<String>.from(u['roles'] as List? ?? []).map(roleByName).whereType<Role>())
                       Chip(

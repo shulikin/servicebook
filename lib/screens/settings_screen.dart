@@ -219,6 +219,14 @@ class SettingsScreen extends StatelessWidget {
               title: Text(FirebaseAuth.instance.currentUser?.email ?? '—'),
               subtitle: const Text('Данные в облаке Firebase'),
             ),
+            // пароль меняет сам человек; вход через Google — пароль у Google
+            if (FirebaseAuth.instance.currentUser?.providerData.any((p) => p.providerId == 'password') ?? false)
+              ListTile(
+                leading: const Icon(Icons.password),
+                title: const Text('Сменить пароль'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => changePassword(context),
+              ),
             ListTile(
               leading: Icon(Icons.logout, color: Theme.of(context).colorScheme.error),
               title: Text('Выйти', style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -231,7 +239,7 @@ class SettingsScreen extends StatelessWidget {
             ),
             const Padding(
               padding: EdgeInsets.all(20),
-              child: Text('ServiceBook 0.21 · облачная версия', textAlign: TextAlign.center),
+              child: Text('ServiceBook 0.23 · облачная версия', textAlign: TextAlign.center),
             ),
             ],
           ])),
@@ -285,4 +293,76 @@ class _PricesScreenState extends State<PricesScreen> {
       ),
     );
   }
+}
+
+/// Смена своего пароля: старый пароль, новый дважды.
+Future<void> changePassword(BuildContext context) async {
+  final old = TextEditingController();
+  final p1 = TextEditingController();
+  final p2 = TextEditingController();
+  String? err;
+  var busy = false;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) {
+        Future<void> save() async {
+          if (p1.text.length < 6) {
+            setD(() => err = 'Новый пароль — минимум 6 символов');
+            return;
+          }
+          if (p1.text != p2.text) {
+            setD(() => err = 'Новые пароли не совпадают');
+            return;
+          }
+          setD(() {
+            busy = true;
+            err = null;
+          });
+          try {
+            final u = FirebaseAuth.instance.currentUser!;
+            await u.reauthenticateWithCredential(EmailAuthProvider.credential(email: u.email!, password: old.text));
+            await u.updatePassword(p1.text);
+            if (ctx.mounted) Navigator.pop(ctx);
+            if (context.mounted) toast(context, 'Пароль изменён');
+          } on FirebaseAuthException catch (e) {
+            setD(() => err = switch (e.code) {
+                  'wrong-password' || 'invalid-credential' => 'Старый пароль неверный',
+                  'weak-password' => 'Новый пароль слишком простой',
+                  'network-request-failed' => 'Нет связи',
+                  _ => '${e.code}: ${e.message}',
+                });
+          } finally {
+            if (ctx.mounted) setD(() => busy = false);
+          }
+        }
+
+        return AlertDialog(
+          title: const Text('Сменить пароль'),
+          content: SizedBox(
+            width: 360,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: old, obscureText: true, decoration: const InputDecoration(labelText: 'Старый пароль')),
+              const SizedBox(height: 8),
+              TextField(controller: p1, obscureText: true, decoration: const InputDecoration(labelText: 'Новый пароль')),
+              const SizedBox(height: 8),
+              TextField(
+                  controller: p2,
+                  obscureText: true,
+                  onSubmitted: (_) => busy ? null : save(),
+                  decoration: const InputDecoration(labelText: 'Новый пароль ещё раз')),
+              if (err != null) ...[
+                const SizedBox(height: 12),
+                Text(err!, style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+            FilledButton(onPressed: busy ? null : save, child: const Text('Сменить')),
+          ],
+        );
+      },
+    ),
+  );
 }

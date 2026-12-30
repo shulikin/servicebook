@@ -6,7 +6,7 @@ import '../help.dart';
 import '../help_text.dart';
 import '../widgets.dart';
 
-const appVersion = '0.21';
+const appVersion = '0.23';
 
 /// Текст с разметкой инструкции: жирный и ссылки на глоссарий.
 class HelpText extends StatelessWidget {

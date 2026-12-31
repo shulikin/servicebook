@@ -467,4 +467,35 @@ void main() {
     expect(find.text('Закупки'), findsWidgets);
     expect(t.takeException(), isNull);
   });
+
+  test('брак под нарядом: строка снова «Заказать», списание в «Закупках»', () async {
+    final (c, _) = await makeCustomer('Дельта');
+    final oid = await makeOrder(c);
+    final lid = await addLine(oid, {'kind': 'part', 'description': 'Блок питания 9 В', 'qty': 1, 'price': 20, 'pstatus': 'stock'});
+    final l = (await Repo.lines(oid)).firstWhere((x) => x['id'] == lid);
+    await Repo.writeOffLine(oid, l, 1, 'брак');
+    await settle();
+    final after = (await Repo.lines(oid)).firstWhere((x) => x['id'] == lid);
+    expect(partStatus(after), 'order');
+    final p = (await Repo.purchases()).single;
+    expect(p['act'], 'writeoff');
+    expect(p['note'], contains('брак'));
+  });
+
+  test('взял со склада в наряд — подпись под материалом и строка в «Закупках»', () async {
+    Repo.currentName = 'Алексей';
+    final (c, _) = await makeCustomer('Эпсилон');
+    final oid = await makeOrder(c);
+    final sid = Repo.buyToStock('Болт М8', 10);
+    await settle();
+    final item = (await Repo.stock()).firstWhere((x) => x['id'] == sid);
+    final lid = Repo.takeFromStock(oid, item, 2);
+    await settle();
+    final l = (await Repo.lines(oid)).firstWhere((x) => x['id'] == lid);
+    expect(partSign(l), startsWith('Алексей · взял со склада'));
+    expect((await Repo.stock()).firstWhere((x) => x['id'] == sid)['qty'], 8);
+    final taken = (await Repo.purchases()).where((p) => p['act'] == 'taken').single;
+    expect(taken['qty'], 2);
+    expect(taken['orderId'], oid);
+  });
 }

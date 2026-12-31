@@ -91,7 +91,18 @@ const _l = <String, Map<String, String>>{
 };
 
 /// Символы, которых нет в шрифтах документа, заменяем на похожие (стрелка → тире).
-String _safe(String s) => s.replaceAll('→', '–').replaceAll('←', '–').replaceAll('🔒', '');
+/// Текст для PDF: без стрелок и замочка (нет в шрифте), без невидимых управляющих символов,
+/// не длиннее 600 знаков, а слово без пробелов длиннее 60 знаков разбивается —
+/// иначе одна строка таблицы может не поместиться на страницу и документ не соберётся.
+String _safe(String s) {
+  var t = s
+      .replaceAll('→', '–')
+      .replaceAll('←', '–')
+      .replaceAll('🔒', '')
+      .replaceAll(RegExp(r'[\u0000-\u0008\u000B\u000C\u000E-\u001F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]'), '');
+  if (t.runes.length > 600) t = '${String.fromCharCodes(t.runes.take(600))}…'; // не разрезая эмодзи пополам
+  return t.replaceAllMapped(RegExp(r'\S{60}'), (m) => '${m[0]} ');
+}
 
 class PdfDoc {
   static pw.ThemeData? _theme;
@@ -148,7 +159,7 @@ class PdfDoc {
         child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
           pw.SizedBox(
               width: 140, child: pw.Text(label, style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700))),
-          pw.Expanded(child: pw.Text(value ?? '—', style: const pw.TextStyle(fontSize: 10))),
+          pw.Expanded(child: pw.Text(_safe(value ?? '—'), style: const pw.TextStyle(fontSize: 10))),
         ]),
       );
 

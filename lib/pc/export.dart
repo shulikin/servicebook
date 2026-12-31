@@ -4,7 +4,12 @@ import 'package:excel/excel.dart';
 import '../audit.dart';
 import '../repo.dart';
 
-CellValue _t(Object? v) => TextCellValue('${v ?? ''}');
+/// Текст в ячейку. Начинается с = + - @ — Excel/LibreOffice могут принять его за формулу
+/// (подставная ссылка, команда). Такой текст пишем с апострофом впереди.
+CellValue _t(Object? v) {
+  final s = '${v ?? ''}';
+  return TextCellValue(RegExp(r'^[=+\-@\t\r]').hasMatch(s) ? "'$s" : s);
+}
 CellValue _n(num v) => DoubleCellValue(double.parse(v.toStringAsFixed(2)));
 
 /// Книга за месяц: наряды, счета, поступления, взаиморасчёты (на сегодня).

@@ -21,6 +21,7 @@ import 'equipment.dart';
 import '../roles.dart';
 import 'invoice.dart';
 import 'object.dart';
+import 'writeoff.dart';
 
 const sourceNames = {'list': 'прайс', 'ai': 'ИИ, оценка', 'manual': 'вручную', 'km': 'по км', 'stock': 'со склада'};
 
@@ -134,7 +135,7 @@ class _OrderScreenState extends State<OrderScreen> {
     var loading = false;
     List<Rec> matches = [];
     final eqText = (o['equipment'] as List? ?? []).map((e) => (e as Map)['name']).join(', ');
-    double? d(String v) => double.tryParse(v.replaceAll(',', '.').trim());
+    double? d(String v) => safeNum(v);
     void fromBuy() {
       final b = d(buy.text), m = d(markup.text);
       if (b != null && m != null) price.text = numStr(double.parse((b * (1 + m / 100)).toStringAsFixed(2)));
@@ -356,8 +357,15 @@ class _OrderScreenState extends State<OrderScreen> {
   Future<void> _partStatus(Rec l) async {
     final v = await pickFrom<String>(context, l['description'] as String, [
       for (final st in partStatuses) ('${partStatusIcons[st]} ${partStatusNames[st]}', st),
+      // ремонтник первым видит брак — списать прямо из наряда
+      if (partStatus(l) == 'stock') ('⚠️ Брак / списать', 'writeoff'),
     ]);
     if (v == null) return;
+    if (v == 'writeoff') {
+      if (!mounted) return;
+      if (await writeOffDialog(context, {...l, 'orderId': id, 'orderNo': _o == null ? null : orderNo(_o!)})) _changed();
+      return;
+    }
     double? q;
     if (v == 'stock' && partStatus(l) != 'stock') {
       if (!mounted) return;
@@ -379,7 +387,7 @@ class _OrderScreenState extends State<OrderScreen> {
     String hint = source == null ? '' : (sourceNames[source] ?? '');
     var loading = false;
     final eqText = (o['equipment'] as List? ?? []).map((e) => (e as Map)['name']).join(', ');
-    double? d(String v) => double.tryParse(v.replaceAll(',', '.').trim());
+    double? d(String v) => safeNum(v);
 
     final res = await showFormPage<String>(
       context: context,
@@ -513,7 +521,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final obj = await Repo.object(o['objectId'] as String?);
     final objKm = (obj?['km'] as num?)?.toDouble();
     if (!mounted) return;
-    double? d(String v) => double.tryParse(v.replaceAll(',', '.').trim());
+    double? d(String v) => safeNum(v);
     final km = TextEditingController(text: line?['km'] != null ? numStr(toD(line!['km'])) : (objKm == null ? '' : numStr(objKm)));
     final rate = TextEditingController(text: numStr(line?['kmRate'] != null ? toD(line!['kmRate']) : s.kmRate));
     var round = (line?['roundTrip'] as bool?) ?? s.roundTrip;

@@ -1,14 +1,21 @@
 rules_version = '2';
 // ServiceBook: доступ по ролям. Владелец (alex@shulikin.com) — всё всегда.
-// Роли человека — в коллекции users/{почта}: repair (ремонтник), accountant (бухгалтер), admin.
+// Роли человека — в коллекции users/{почта}: repair (ремонтник), accountant (бухгалтер), supply (снабженец), admin.
+// Проверка правил: bash test_rules.sh (эмулятор Firebase, нужны Java и Node.js).
 service cloud.firestore {
   match /databases/{database}/documents {
     function signed() { return request.auth != null && request.auth.token.email != null; }
     function email() { return request.auth.token.email.lower(); }
-    function owner() { return signed() && email() == 'alex@shulikin.com'; }
+    // почта подтверждена (Google) — или вход по паролю, который завёл администратор
+    function verified() { return request.auth.token.email_verified == true; }
+    function byPassword() { return request.auth.token.firebase.sign_in_provider == 'password'; }
+    function owner() { return signed() && email() == 'alex@shulikin.com' && (verified() || byPassword()); }
     function userDoc() { return get(/databases/$(database)/documents/users/$(email())).data; }
+    // Человек из списка, не отключён. Кто входит через Google — только с подтверждённой почтой:
+    // иначе кто-то мог бы заранее зарегистрировать чужую почту по паролю и получить её роли.
     function known() {
-      return signed() && exists(/databases/$(database)/documents/users/$(email())) && userDoc().active != false;
+      return signed() && exists(/databases/$(database)/documents/users/$(email())) && userDoc().active != false
+        && (verified() || userDoc().get('login', 'password') == 'password');
     }
     function has(r) { return owner() || (known() && r in userDoc().roles); }
     function work() { return has('repair') || has('accountant') || has('supply'); }
@@ -31,13 +38,15 @@ service cloud.firestore {
       allow create: if request.resource.data.keys().hasOnly(['kind', 'email', 'at', 'status'])
         && request.resource.data.kind == 'password'
         && request.resource.data.status == 'new'
-        && request.resource.data.email is string && request.resource.data.email.size() < 120;
+        && request.resource.data.email is string && request.resource.data.email.size() < 120
+        && request.resource.data.email.matches("^[a-z0-9._%+'-]+@[a-z0-9-]+([.][a-z0-9-]+)+$")
+        && request.resource.data.at is string && request.resource.data.at.size() < 40;
       allow read, update: if has('admin');
     }
-    // общие настройки (реквизиты)
+    // общие настройки (тарифы, реквизиты) — меняет только администратор
     match /config/{id} {
       allow read: if work() || has('admin');
-      allow write: if has('admin') || has('accountant') || owner();
+      allow write: if has('admin');
     }
     // наряды со строками и фото: ремонтник работает, бухгалтер смотрит и ставит отметку «выставлено»
     match /orders/{id} {

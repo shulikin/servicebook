@@ -42,6 +42,10 @@ Role? roleByName(String? s) => Role.values.where((r) => r.name == s).firstOrNull
 
 String normEmail(String? e) => (e ?? '').trim().toLowerCase();
 
+/// Похоже ли на почту: одна «@», точка в домене, без пробелов и «/» (почта — имя записи в базе).
+/// Только латиница, цифры и обычные знаки — подмена буквы на похожую кириллическую не пройдёт.
+bool validEmail(String? e) => RegExp(r"^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$").hasMatch(normEmail(e));
+
 /// Роли пользователя по почте. Владелец — всё; отключённый или неизвестный — ничего.
 Future<Set<Role>> rolesFor(String? email) async {
   final e = normEmail(email);

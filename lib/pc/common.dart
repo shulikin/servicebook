@@ -214,7 +214,8 @@ Future<double?> askMoney(BuildContext context, String title, {double? initial, S
     ),
   );
   if (v == null) return null;
-  return double.tryParse(v.replaceAll(',', '.').replaceAll(' ', ''));
+  return safeNum(v, negative: true);
 }
 
-double parseNum(String s) => double.tryParse(s.replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+/// Число из поля ввода; не число, NaN, бесконечность — 0. Отрицательные допускаются (скидка в счёте).
+double parseNum(String s) => safeNum(s, negative: true) ?? 0;

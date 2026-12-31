@@ -113,7 +113,7 @@ Future<double?> askNumber(BuildContext context, String title, {double? initial})
   final s = await askText(context, title,
       initial: initial == null ? '' : _trim(initial), keyboard: const TextInputType.numberWithOptions(decimal: true));
   if (s == null || s.isEmpty) return null;
-  return double.tryParse(s.replaceAll(',', '.').replaceAll(' ', ''));
+  return safeNum(s);
 }
 
 String _trim(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();

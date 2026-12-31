@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../commands.dart';
 import '../repo.dart';
 import '../widgets.dart';
+import '../screens/writeoff.dart';
 import 'common.dart';
 
 /// Диалог покупки: сколько купили и у кого. null — отмена.
@@ -200,34 +201,7 @@ class _StockPageState extends State<StockPage> {
   void _reload() => setState(() => _f = Repo.partsOverview());
 
   Future<void> _writeOff(Rec x) async {
-    final q = TextEditingController(text: numStr(toD(x['qty'])));
-    final why = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Списать: ${x['description']}'),
-        content: SizedBox(
-          width: 400,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-                controller: q,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(labelText: 'Сколько (есть ${numStr(toD(x['qty']))})')),
-            const SizedBox(height: 8),
-            TextField(controller: why, decoration: const InputDecoration(labelText: 'Причина (брак, потеря…)')),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Списать')),
-        ],
-      ),
-    );
-    final n = parseNum(q.text);
-    if (ok != true || n <= 0) return;
-    Repo.writeOff(x, n, why.text.trim());
-    dataChanged();
-    _reload();
+    if (await writeOffDialog(context, x)) _reload();
   }
 
   @override
@@ -275,7 +249,7 @@ class _StockPageState extends State<StockPage> {
                     DataCell(Text(numStr(toD(x['qty'])))),
                     DataCell(Text(x['fromOrder'] == null ? 'покупка' : 'остаток наряда № ${x['fromOrder']}')),
                     DataCell(Text(partSign(x) ?? '')),
-                    DataCell(TextButton(onPressed: () => _writeOff(x), child: const Text('Списать'))),
+                    DataCell(TextButton(onPressed: () => _writeOff(x), child: const Text('Брак / списать'))),
                   ]),
               ],
             ),
@@ -289,6 +263,7 @@ class _StockPageState extends State<StockPage> {
                 DataColumn(label: Text('Наряд')),
                 DataColumn(label: Text('Заказчик')),
                 DataColumn(label: Text('Кто, когда')),
+                DataColumn(label: Text('')),
               ],
               rows: [
                 for (final x in reserved)
@@ -298,6 +273,7 @@ class _StockPageState extends State<StockPage> {
                     DataCell(Text('№ ${x['orderNo']}')),
                     DataCell(wrapCell('${x['customerName'] ?? ''}', max: 200)),
                     DataCell(Text(partSign(x) ?? '')),
+                    DataCell(TextButton(onPressed: () => _writeOff(x), child: const Text('Брак / списать'))),
                   ]),
               ],
             ),
@@ -489,7 +465,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
                   ]))
               .toList();
           final sum = list.fold<double>(0, (s, p) => s + toD(p['amount']));
-          final noSum = list.where((p) => p['amount'] == null && p['act'] != 'ordered' && p['act'] != 'writeoff').length;
+          final noSum = list.where((p) => p['amount'] == null && (p['act'] == 'bought' || p['act'] == 'received')).length;
           return ListView(children: [
             PageHead(
               title: 'Закупки',
@@ -553,7 +529,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
 
   /// «наряд № 26-0005 (2), склад 8» — куда ушло купленное.
   static String _where(Rec p) {
-    if (p['act'] == 'writeoff') return 'списано со склада';
+    if (p['act'] == 'writeoff') return p['orderNo'] == null ? 'списано со склада' : 'списано из-под наряда № ${p['orderNo']}';
     if (p['orderNo'] == null) return 'на склад';
     final q = toD(p['qty']);
     final inOrder = p['inOrder'] == null ? q : toD(p['inOrder']);

@@ -163,7 +163,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
         ],
       ),
     );
-    double d(String s) => double.tryParse(s.replaceAll(',', '.').trim()) ?? 0;
+    double d(String s) => safeNum(s, negative: true) ?? 0;
     if (res == 'del' && index != null) {
       ls.removeAt(index);
     } else if (res == 'ok' && desc.text.trim().isNotEmpty) {

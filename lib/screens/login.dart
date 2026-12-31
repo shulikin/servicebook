@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../repo.dart';
+import '../roles.dart';
 
 /// Вход: через Google или по паролю. Учётные записи заводит администратор — открытой регистрации нет.
 class LoginScreen extends StatefulWidget {
@@ -41,7 +42,7 @@ class _LoginScreenState extends State<LoginScreen> {
   /// Забыл пароль: заявка администратору, он отправит письмо со ссылкой для нового пароля.
   Future<void> _forgot() async {
     final e = _email.text.trim();
-    if (!e.contains('@')) {
+    if (!validEmail(e)) {
       setState(() => _error = 'Впишите свою почту — по ней администратор найдёт вас');
       return;
     }

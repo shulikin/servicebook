@@ -9,6 +9,7 @@ import '../settings.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'order.dart';
+import 'writeoff.dart';
 
 /// Вкладка «Материалы»: все неустановленные материалы из открытых нарядов и склада.
 /// Статусы: 🔴 Заказать → 🟡 Доставляется → 🟢 На складе. Установленная (✔ в наряде) отсюда уходит.
@@ -130,7 +131,7 @@ class _PartsScreenState extends State<PartsScreen> {
     final buy = TextEditingController(text: item?['buyPrice'] == null ? '' : numStr(toD(item!['buyPrice'])));
     final comment = TextEditingController(text: item?['comment'] as String? ?? '');
     var status = item == null ? 'order' : partStatus(item);
-    double? d(String v) => double.tryParse(v.replaceAll(',', '.').trim());
+    double? d(String v) => safeNum(v);
     final res = await showFormPage<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -228,7 +229,7 @@ class _PartsScreenState extends State<PartsScreen> {
     final comment = TextEditingController(text: x['comment'] as String? ?? '');
     var status = partStatus(x);
     var source = x['priceSource'] as String?;
-    double? d(String v) => double.tryParse(v.replaceAll(',', '.').trim());
+    double? d(String v) => safeNum(v);
     void fromBuy() {
       final b = d(buy.text), m = d(markup.text);
       if (b != null && m != null) price.text = numStr(double.parse((b * (1 + m / 100)).toStringAsFixed(2)));
@@ -359,8 +360,14 @@ class _PartsScreenState extends State<PartsScreen> {
   Future<void> _statusOne(Rec x) async {
     final v = await pickFrom<String>(context, x['description'] as String, [
       for (final st in partStatuses) ('${partStatusIcons[st]} ${partStatusNames[st]}', st),
+      if (partStatus(x) == 'stock') ('⚠️ Брак / списать', 'writeoff'),
     ]);
     if (v == null) return;
+    if (v == 'writeoff') {
+      if (!mounted) return;
+      await writeOffDialog(context, x);
+      return;
+    }
     if (v == 'stock' && partStatus(x) != 'stock' && x['orderId'] != null) {
       if (!mounted) return;
       final q = await askNumber(context, 'Сколько купили? В наряд нужно ${numStr(toD(x['qty']))}', initial: orderQty(x));

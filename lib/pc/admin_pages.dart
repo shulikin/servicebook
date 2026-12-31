@@ -169,7 +169,7 @@ class _UsersPageState extends State<UsersPage> {
     );
     if (ok != true) return;
     final e = normEmail(email.text);
-    if (!e.contains('@')) {
+    if (!validEmail(e)) {
       if (mounted) toast(context, 'Нужна почта');
       return;
     }

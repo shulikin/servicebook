@@ -9,6 +9,19 @@ import 'settings.dart';
 /// Запись базы: поля документа + 'id'.
 typedef Rec = Map<String, dynamic>;
 
+// ───────── ввод чисел ─────────
+/// Разобрать число, введённое человеком: «12,5», «1 000», «1 000,50» (и неразрывные пробелы).
+/// null — не число, бесконечность, NaN, слишком большое (больше [max]) или отрицательное без [negative].
+double? safeNum(String? s, {bool negative = false, double max = 1e9}) {
+  if (s == null) return null;
+  final t = s.replaceAll(RegExp(r'[\s\u00A0\u202F]'), '').replaceAll(',', '.');
+  if (t.isEmpty || !RegExp(r'^[-+]?\d*\.?\d+$').hasMatch(t)) return null;
+  final v = double.tryParse(t);
+  if (v == null || !v.isFinite || v.abs() > max) return null;
+  if (v < 0 && !negative) return null;
+  return v;
+}
+
 // ───────── форматирование ─────────
 String nowIso() => DateTime.now().toIso8601String();
 String today() => DateFormat('yyyy-MM-dd').format(DateTime.now());
@@ -54,6 +67,7 @@ const purchaseActNames = {
   'bought': 'купил',
   'received': 'принял',
   'writeoff': 'списал',
+  'taken': 'взял со склада',
 };
 
 /// «Алексей · купил 30.12» — кто и когда последним сдвинул материал.
@@ -151,17 +165,73 @@ class Repo {
 
   static void _fire(Future<void> f) => unawaited(f.catchError((Object _) {}));
 
+  // ───────── атомарные операции ─────────
+  // Составная операция (закрыть наряд, итоговый счёт, перенос поступлений…) пишет несколько документов.
+  // Внутри atomic() все записи копятся в одной пачке (WriteBatch) и уходят разом:
+  // либо записалось всё, либо ничего — обрыв связи или сбой посередине не оставит половинчатых данных.
+  // Пачка живёт в «зоне» операции, поэтому чужие записи, сделанные в это время, в неё не попадут.
+  static const _zoneKey = #serviceBookBatch;
+  static _Pack? get _pack {
+    final p = Zone.current[_zoneKey] as _Pack?;
+    return p == null || p.done ? null : p; // пачка уже ушла — запоздалые записи пишутся как обычно
+  }
+
+  /// Только для тестов: вызывается перед каждой записью; бросить исключение = «обрыв связи».
+  static void Function()? writeHook;
+
+  /// Для тестов: идёт ли сейчас составная операция (запись копится в пачке).
+  static bool get inAtomic => _pack != null;
+
+  /// Составная операция с ожиданиями (чтение базы внутри). Исключение внутри — ничего не записано.
+  static Future<T> atomic<T>(Future<T> Function() body) async {
+    if (_pack != null) return body(); // уже внутри пачки
+    final p = _Pack(_fs.batch());
+    try {
+      final r = await runZoned(body, zoneValues: {_zoneKey: p});
+      p.done = true;
+      // на телефоне без сети пачка сразу применяется к локальной копии и уходит в облако позже
+      _fire(p.b.commit().then((_) => Future.wait(p.recalc.map(recalc))));
+      return r;
+    } finally {
+      p.done = true;
+    }
+  }
+
+  /// То же для операций без чтения базы.
+  static T atomicSync<T>(T Function() body) {
+    if (_pack != null) return body();
+    final p = _Pack(_fs.batch());
+    try {
+      final r = runZoned(body, zoneValues: {_zoneKey: p});
+      p.done = true;
+      _fire(p.b.commit().then((_) => Future.wait(p.recalc.map(recalc))));
+      return r;
+    } finally {
+      p.done = true;
+    }
+  }
+
+  static void _write(DocumentReference<Map<String, dynamic>> ref, Map<String, dynamic> v, {bool create = false}) {
+    writeHook?.call();
+    final p = _pack;
+    if (p != null) {
+      create ? p.b.set(ref, v) : p.b.update(ref, v);
+    } else {
+      _fire(create ? ref.set(v) : ref.update(v));
+    }
+  }
+
   static String _create(CollectionReference<Map<String, dynamic>> c, Map<String, dynamic> v) {
     final ref = c.doc();
-    _fire(ref.set({...v, 'createdAt': nowIso(), 'updatedAt': nowIso(), 'deleted': false}));
+    _write(ref, {...v, 'createdAt': nowIso(), 'updatedAt': nowIso(), 'deleted': false}, create: true);
     return ref.id;
   }
 
   static void _upd(DocumentReference<Map<String, dynamic>> ref, Map<String, dynamic> v) =>
-      _fire(ref.update({...v, 'updatedAt': nowIso()}));
+      _write(ref, {...v, 'updatedAt': nowIso()});
 
   static void _softDelete(DocumentReference<Map<String, dynamic>> ref) =>
-      _fire(ref.update({'deleted': true, 'updatedAt': nowIso()}));
+      _write(ref, {'deleted': true, 'updatedAt': nowIso()});
 
   static List<Rec> _sortBy(List<Rec> l, String field, {bool desc = false}) {
     l.sort((a, b) {
@@ -235,7 +305,8 @@ class Repo {
       _sortBy(await _list(col('ledger').where('customerId', isEqualTo: customerId)), 'date', desc: true);
 
   static String addPayment(String customerId, double amount, String method,
-      {String? orderId, String? invoiceId, String? note, String? date}) {
+      {String? orderId, String? invoiceId, String? note, String? date}) => atomicSync(() {
+
     final when = date ?? nowIso();
     final pid = _create(col('payments'), {
       'customerId': customerId,
@@ -256,7 +327,7 @@ class Repo {
       'note': 'Поступление (${method == 'cash' ? 'нал' : 'безнал'})${note == null ? '' : ': $note'}',
     });
     return pid;
-  }
+        });
 
   static Future<Rec?> payment(String id) => _getRef(col('payments').doc(id));
 
@@ -443,7 +514,8 @@ class Repo {
     updateOrder(orderId, {'equipmentIds': ids, 'equipment': snap});
   }
 
-  static Future<List<String>> deleteOrder(String id) async {
+  static Future<List<String>> deleteOrder(String id) => atomic(() async {
+
     final o = await order(id);
     if (o == null) return [];
     if (o['status'] != 'open') throw StateError('Закрытый наряд сначала нужно переоткрыть');
@@ -462,7 +534,7 @@ class Repo {
       }).catchError((Object _) {}));
     }
     return [for (final p in ph) p['path'] as String];
-  }
+        });
 
   // ───────── строки ─────────
   static CollectionReference<Map<String, dynamic>> _lines(String oid) => _o(oid).collection('lines');
@@ -484,18 +556,29 @@ class Repo {
       'date': today(),
       ...v,
     });
-    unawaited(recalc(orderId));
+    _recalcLater(orderId);
     return id;
   }
 
   static void updateLine(String orderId, String id, Map<String, dynamic> v, {bool recalc = true}) {
     _upd(_lines(orderId).doc(id), v);
-    if (recalc) unawaited(Repo.recalc(orderId));
+    if (recalc) _recalcLater(orderId);
   }
 
   static void deleteLine(String orderId, String id) {
     _softDelete(_lines(orderId).doc(id));
-    unawaited(recalc(orderId));
+    _recalcLater(orderId);
+  }
+
+  /// Пересчитать итоги наряда. Внутри составной операции — после того, как пачка ушла,
+  /// иначе пересчёт прочитает строки ещё без её изменений.
+  static void _recalcLater(String orderId) {
+    final p = _pack;
+    if (p != null) {
+      p.recalc.add(orderId);
+    } else {
+      unawaited(recalc(orderId));
+    }
   }
 
   /// Материал из наряда — целиком на склад (например, строку убрали, а заказ уже сделан).
@@ -565,21 +648,6 @@ class Repo {
     final ls = await lines(orderId);
     final total = ls.where((l) => l['done'] == true).fold<double>(0, (s, l) => s + lineSum(l));
     final cid = o['customerId'] as String?;
-    // лишние заказанные материалы — на склад
-    for (final l in ls) {
-      if (l['kind'] != 'part') continue;
-      final spare = spareQty(l);
-      if (spare <= 0.0001) continue;
-      addStock({
-        'description': l['description'],
-        'qty': spare,
-        'buyPrice': l['buyPrice'],
-        'pstatus': l['done'] == true ? 'stock' : partStatus(l),
-        'comment': l['comment'],
-        'fromOrder': orderNo(o),
-      });
-      updateLine(orderId, l['id'] as String, {'orderQty': null}, recalc: false);
-    }
     // снимок оборудования на момент закрытия
     final snap = <Map<String, dynamic>>[];
     for (final eid in List<String>.from(o['equipmentIds'] as List? ?? [])) {
@@ -616,6 +684,28 @@ class Repo {
     for (final g in byDate.entries) {
       await _newToEvent(g.key, g.value);
     }
+    // промежуточные счета уже начислены — начисляем остаток
+    final interim = (await _list(col('ledger').where('orderId', isEqualTo: orderId)))
+        .where((x) => x['kind'] == 'charge' && x['invoiceId'] != null)
+        .fold<double>(0, (s, x) => s - toD(x['amount']));
+    final events = await _list(col('calendar').where('orderId', isEqualTo: orderId));
+    // деньги, статус, склад — одной пачкой: обрыв связи посередине не оставит полузакрытый наряд
+    atomicSync(() {
+    // лишние заказанные материалы — на склад
+    for (final l in ls) {
+      if (l['kind'] != 'part') continue;
+      final spare = spareQty(l);
+      if (spare <= 0.0001) continue;
+      addStock({
+        'description': l['description'],
+        'qty': spare,
+        'buyPrice': l['buyPrice'],
+        'pstatus': l['done'] == true ? 'stock' : partStatus(l),
+        'comment': l['comment'],
+        'fromOrder': orderNo(o),
+      });
+      updateLine(orderId, l['id'] as String, {'orderQty': null}, recalc: false);
+    }
     updateOrder(orderId, {
       'status': 'closed',
       'closedAt': nowIso(),
@@ -623,10 +713,6 @@ class Repo {
       'equipment': snap,
       'seals': seals,
     });
-    // промежуточные счета уже начислены — начисляем остаток
-    final interim = (await _list(col('ledger').where('orderId', isEqualTo: orderId)))
-        .where((x) => x['kind'] == 'charge' && x['invoiceId'] != null)
-        .fold<double>(0, (s, x) => s - toD(x['amount']));
     final rest = double.parse((total - interim).toStringAsFixed(2));
     if (cid != null && rest.abs() > 0.004) {
       _create(col('ledger'), {
@@ -641,6 +727,10 @@ class Repo {
     if (cid != null && total > 0) {
       if (payMethod != null) addPayment(cid, total, payMethod, orderId: orderId, note: 'оплата наряда ${orderNo(o)}');
     }
+      for (final ev in events) {
+        _upd(col('calendar').doc(ev['id'] as String), {'status': 'done'});
+      }
+    });
     // прайс: цены выполненных материалов и работ
     for (final l in ls) {
       if (l['done'] != true || (l['kind'] != 'part' && l['kind'] != 'work')) continue;
@@ -650,18 +740,16 @@ class Repo {
         savePrice('part', l['description'] as String, toD(l['price']), buy: l['buyPrice'] as num?);
       }
     }
-    for (final ev in await _list(col('calendar').where('orderId', isEqualTo: orderId))) {
-      _upd(col('calendar').doc(ev['id'] as String), {'status': 'done'});
-    }
   }
 
-  static Future<void> reopenOrder(String orderId) async {
+  static Future<void> reopenOrder(String orderId) => atomic(() async {
+
     for (final x in await _list(col('ledger').where('orderId', isEqualTo: orderId))) {
       // промежуточные счета (invoiceId) остаются начисленными
       if (x['kind'] == 'charge' && x['invoiceId'] == null) _softDelete(col('ledger').doc(x['id'] as String));
     }
     updateOrder(orderId, {'status': 'open', 'closedAt': null, 'total': null});
-  }
+        });
 
   // ───────── фото ─────────
   static Future<List<Rec>> photos(String orderId) async =>
@@ -802,7 +890,8 @@ class Repo {
       _fire(col('config').doc('shared').set({...v, 'updatedAt': nowIso()}, SetOptions(merge: true)));
 
   /// Авансовый счёт под открытый наряд.
-  static String createAdvance(String customerId, String orderId, double amount, String label) {
+  static String createAdvance(String customerId, String orderId, double amount, String label) => atomicSync(() {
+
     final id = _create(col('invoices'), {
       'year': DateTime.now().year,
       'number': null,
@@ -818,12 +907,13 @@ class Repo {
     });
     logChange('invoice', id, 'Авансовый счёт на ${money(amount)} по наряду $label');
     return id;
-  }
+        });
 
   /// Промежуточный счёт: выбранные выполненные строки открытого наряда.
   /// Строки помечаются счётом (на телефоне — замочек), сумма сразу начисляется заказчику.
   static Future<String> createInterim(String customerId, Rec order, List<Rec> lines,
-      {List<Map<String, dynamic>> offsets = const []}) async {
+      {List<Map<String, dynamic>> offsets = const []}) => atomic(() async {
+
     final oid = order['id'] as String;
     final sum = lines.fold<double>(0, (s, l) => s + lineSum(l));
     final id = _create(col('invoices'), {
@@ -849,7 +939,7 @@ class Repo {
       ],
     });
     for (final l in lines) {
-      _fire(_lines(oid).doc(l['id'] as String).update({'invoiceId': id, 'updatedAt': nowIso()}));
+      _upd(_lines(oid).doc(l['id'] as String), {'invoiceId': id});
     }
     _create(col('ledger'), {
       'customerId': customerId,
@@ -862,11 +952,12 @@ class Repo {
     });
     logChange('invoice', id, 'Промежуточный счёт по наряду ${orderNo(order)} на ${money(sum)}');
     return id;
-  }
+        });
 
   /// Итоговый счёт по закрытому наряду: выполненные строки, кроме выставленных промежуточными, и зачёт авансов.
   static Future<String> createFinal(String customerId, String orderId,
-      {List<Map<String, dynamic>> offsets = const []}) async {
+      {List<Map<String, dynamic>> offsets = const []}) => atomic(() async {
+
     final o = (await order(orderId))!;
     final ls = await lines(orderId);
     final id = _create(col('invoices'), {
@@ -893,10 +984,11 @@ class Repo {
     });
     logChange('invoice', id, 'Итоговый счёт по наряду ${orderNo(o)}');
     return id;
-  }
+        });
 
   /// Произвольный счёт (без нарядов).
-  static String createFree(String customerId, String description, double amount) {
+  static String createFree(String customerId, String description, double amount) => atomicSync(() {
+
     final id = _create(col('invoices'), {
       'year': DateTime.now().year,
       'number': null,
@@ -911,11 +1003,12 @@ class Repo {
     });
     logChange('invoice', id, 'Произвольный счёт на ${money(amount)}: $description');
     return id;
-  }
+        });
 
   /// Сохранить правку счёта. У промежуточного — снять замочки с убранных строк и поправить начисление.
   static Future<void> saveInvoice(Rec inv, List<Map<String, dynamic>> newLines,
-      {required String date, String? comment}) async {
+      {required String date, String? comment}) => atomic(() async {
+
     final id = inv['id'] as String;
     final old = invLines(inv);
     final oldT = invoiceTotal(inv);
@@ -925,7 +1018,7 @@ class Repo {
       for (final l in old) {
         final oid = l['orderId'] as String?, lid = l['lineId'] as String?;
         if (oid != null && lid != null && !keep.contains(lid)) {
-          _fire(_lines(oid).doc(lid).update({'invoiceId': null, 'updatedAt': nowIso()}));
+          _upd(_lines(oid).doc(lid), {'invoiceId': null});
         }
       }
       final sum = newLines.where((l) => l['kind'] != 'offset').fold<double>(0, (s, l) => s + lineSum(l));
@@ -941,7 +1034,7 @@ class Repo {
       if ((inv['comment'] ?? '') != (comment ?? '')) 'комментарий',
     ];
     logChange('invoice', id, 'Счёт № ${invoiceNo(inv)} изменён${what.isEmpty ? '' : ': ${what.join(', ')}'}');
-  }
+        });
 
   static String _day(Object? iso) => iso is String && iso.length >= 10 ? iso.substring(0, 10) : '';
 
@@ -956,7 +1049,8 @@ class Repo {
       };
 
   /// Удалить счёт полностью: у промежуточного — снять замочки со строк и убрать начисление.
-  static Future<void> deleteInvoiceFull(String id, {String? why}) async {
+  static Future<void> deleteInvoiceFull(String id, {String? why}) => atomic(() async {
+
     final inv = await invoice(id);
     deleteInvoice(id);
     if (inv == null) return;
@@ -964,7 +1058,7 @@ class Repo {
       for (final l in invLines(inv)) {
         final oid = l['orderId'] as String?, lid = l['lineId'] as String?;
         if (oid != null && lid != null) {
-          _fire(_lines(oid).doc(lid).update({'invoiceId': null, 'updatedAt': nowIso()}));
+          _upd(_lines(oid).doc(lid), {'invoiceId': null});
         }
       }
       for (final x in await _list(col('ledger').where('invoiceId', isEqualTo: id))) {
@@ -972,7 +1066,39 @@ class Repo {
       }
     }
     logChange('invoice', id, 'Счёт № ${invoiceNo(inv)} на ${money(invoiceTotal(inv))} удалён${why == null ? '' : ': $why'}');
+        });
+
+  /// Есть ли связь с облачной базой (читаем с сервера, не из копии). Для полосы «Нет связи» на ПК.
+  static Future<bool> ping() async {
+    try {
+      await col('config').doc('shared').get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 6));
+      return true;
+    } on FirebaseException catch (e) {
+      // сервер ответил (например, «нет прав») — значит, связь есть
+      return e.code != 'unavailable';
+    } catch (_) {
+      return false; // таймаут или сеть
+    }
   }
+
+  /// Перекинуть поступления счёта на другие счета (или на баланс — null) и убрать счёт в корзину.
+  /// Одной пачкой: либо всё, либо ничего.
+  static Future<void> movePaymentsAndTrash(String invoiceId, Map<String, String?> moves,
+          {String Function(String? to)? label}) =>
+      atomic(() async {
+        final inv = await invoice(invoiceId);
+        final from = inv == null ? '' : invoiceNo(inv);
+        for (final m in moves.entries) {
+          final p = await _getRef(col('payments').doc(m.key));
+          await updatePayment(m.key, {'invoiceId': m.value});
+          if (p != null) {
+            logChange('payment', m.key,
+                'Поступление ${fmtDate(p['date'] as String?)} на ${money(toD(p['amount']))} перенесено со счёта № $from '
+                '${label?.call(m.value) ?? (m.value == null ? 'на баланс заказчика' : 'на другой счёт')}');
+          }
+        }
+        await deleteInvoiceFull(invoiceId, why: 'поступления перенесены');
+      });
 
   /// Удалить счёт навсегда — только уже удалённый и без действующих оплат.
   /// Вместе с ним стираются его удалённые начисления и удалённые оплаты. null — готово, иначе причина.
@@ -1001,7 +1127,8 @@ class Repo {
   }
 
   /// Вернуть удалённый счёт (у промежуточного — замочки и начисление тоже).
-  static Future<void> restoreInvoiceFull(String id) async {
+  static Future<void> restoreInvoiceFull(String id) => atomic(() async {
+
     restoreInvoice(id);
     final d = await col('invoices').doc(id).get();
     final inv = d.exists ? _rec(d) : null;
@@ -1010,18 +1137,19 @@ class Repo {
       for (final l in invLines(inv)) {
         final oid = l['orderId'] as String?, lid = l['lineId'] as String?;
         if (oid != null && lid != null) {
-          _fire(_lines(oid).doc(lid).update({'invoiceId': id, 'updatedAt': nowIso()}));
+          _upd(_lines(oid).doc(lid), {'invoiceId': id});
         }
       }
       for (final x in (await col('ledger').where('invoiceId', isEqualTo: id).get()).docs) {
-        _fire(x.reference.update({'deleted': false, 'updatedAt': nowIso()}));
+        _upd(x.reference, {'deleted': false});
       }
     }
     logChange('invoice', id, 'Счёт № ${invoiceNo(inv)} возвращён');
-  }
+        });
 
   /// Исправить поступление (сумма, дата, счёт, примечание) — движение по счёту меняется вместе с ним.
-  static Future<void> updatePayment(String id, Map<String, dynamic> v) async {
+  static Future<void> updatePayment(String id, Map<String, dynamic> v) => atomic(() async {
+
     _upd(col('payments').doc(id), v);
     final led = <String, dynamic>{
       if (v.containsKey('amount')) 'amount': v['amount'],
@@ -1033,14 +1161,15 @@ class Repo {
     for (final x in await _list(col('ledger').where('paymentId', isEqualTo: id))) {
       _upd(col('ledger').doc(x['id'] as String), led);
     }
-  }
+        });
 
-  static Future<void> deletePayment(String id) async {
+  static Future<void> deletePayment(String id) => atomic(() async {
+
     _softDelete(col('payments').doc(id));
     for (final x in await _list(col('ledger').where('paymentId', isEqualTo: id))) {
       _softDelete(col('ledger').doc(x['id'] as String));
     }
-  }
+        });
 
   /// Все строки нарядов (для раздела «В работе»): наряд → строки.
   static Future<Map<String, List<Rec>>> linesOf(Iterable<String> orderIds) async {
@@ -1060,7 +1189,8 @@ class Repo {
 
   /// Привязать наряд к счёту и скопировать его строки:
   /// закрытый — выполненные, открытый — все.
-  static Future<void> linkOrder(String invId, String orderId) async {
+  static Future<void> linkOrder(String invId, String orderId) => atomic(() async {
+
     final inv = await invoice(invId);
     final o = await order(orderId);
     if (inv == null || o == null) return;
@@ -1082,7 +1212,7 @@ class Repo {
     final ids = List<String>.from(inv['orderIds'] as List? ?? []);
     if (!ids.contains(orderId)) ids.add(orderId);
     updateInvoice(invId, {'orderIds': ids, 'lines': keep});
-  }
+        });
 
   static Future<void> unlinkOrder(String invId, String orderId) async {
     final inv = await invoice(invId);
@@ -1127,7 +1257,8 @@ class Repo {
   }
 
   /// Взять со склада в наряд: строка материалы со статусом склада, на складе остаток.
-  static String takeFromStock(String orderId, Rec item, double qty, {double? price}) {
+  static String takeFromStock(String orderId, Rec item, double qty, {double? price}) => atomicSync(() {
+
     final have = toD(item['qty']);
     final take = qty > have ? have : qty;
     final buy = (item['buyPrice'] as num?)?.toDouble();
@@ -1142,14 +1273,27 @@ class Repo {
       'priceSource': buy == null ? 'manual' : 'list',
       'pstatus': item['pstatus'] ?? 'stock',
       'comment': item['comment'],
+      'pBy': whoName,
+      'pAct': 'taken',
+      'pAt': nowIso(),
     });
     if (have - take <= 0.0001) {
       deleteStock(item['id'] as String);
     } else {
       updateStock(item['id'] as String, {'qty': have - take});
     }
+    // «Алексей · взял со склада» — видно снабженцу и бухгалтеру
+    order(orderId).then((o) => logPurchase(
+          act: 'taken',
+          description: '${item['description']}',
+          qty: take,
+          orderId: orderId,
+          orderNo: o == null ? null : orderNo(o),
+          customerName: o?['customerName'] as String?,
+          inOrder: take,
+        ));
     return id;
-  }
+        });
 
   // ───────── снабжение: покупки, поставщики ─────────
   /// Имя для подписи под действием («Алексей · купил 30.12»). Берётся из профиля, иначе из почты.
@@ -1170,7 +1314,8 @@ class Repo {
 
   /// Сменить статус материала (строки наряда или склада) и записать это в «Закупки».
   /// [qty] — сколько купили: больше, чем нужно в наряд, — остаток сразу на склад.
-  static Future<void> setPartStatus(String? orderId, Rec x, String to, {double? qty, String? supplier}) async {
+  static Future<void> setPartStatus(String? orderId, Rec x, String to, {double? qty, String? supplier}) => atomic(() async {
+
     final from = partStatus(x);
     final act = partAct(from, to);
     final sign = {'pBy': whoName, 'pAct': act, 'pAt': nowIso()};
@@ -1208,10 +1353,11 @@ class Repo {
       inOrder: orderId == null ? null : inOrder,
       supplier: supplier,
     );
-  }
+        });
 
   /// Покупка впрок — сразу на склад, без наряда.
-  static String buyToStock(String description, double qty, {String? supplier, String? comment}) {
+  static String buyToStock(String description, double qty, {String? supplier, String? comment}) => atomicSync(() {
+
     final id = addStock({
       'description': description.trim(),
       'qty': qty,
@@ -1223,10 +1369,11 @@ class Repo {
     });
     logPurchase(act: 'bought', description: description.trim(), qty: qty, supplier: supplier);
     return id;
-  }
+        });
 
   /// Списать со склада (брак, потеря…) — тоже в журнал.
-  static void writeOff(Rec item, double qty, String reason) {
+  static void writeOff(Rec item, double qty, String reason) => atomicSync(() {
+
     final have = toD(item['qty']);
     if (have - qty <= 0.0001) {
       deleteStock(item['id'] as String);
@@ -1234,7 +1381,32 @@ class Repo {
       updateStock(item['id'] as String, {'qty': have - qty});
     }
     logPurchase(act: 'writeoff', description: '${item['description']}', qty: qty, note: reason);
-  }
+        });
+
+  /// Брак или потеря материала, который уже лежит под нарядом (ещё не установлен).
+  /// [reorder] — нужна замена: строка снова «Заказать», снабженец купит новый.
+  static Future<void> writeOffLine(String orderId, Rec line, double qty, String reason, {bool reorder = true}) => atomic(() async {
+
+    final o = await order(orderId);
+    final have = toD(line['qty']);
+    final lid = line['id'] as String;
+    if (reorder) {
+      updateLine(orderId, lid, {'pstatus': 'order', 'pBy': whoName, 'pAct': 'writeoff', 'pAt': nowIso()}, recalc: false);
+    } else if (have - qty <= 0.0001) {
+      deleteLine(orderId, lid);
+    } else {
+      updateLine(orderId, lid, {'qty': have - qty});
+    }
+    logPurchase(
+      act: 'writeoff',
+      description: '${line['description']}',
+      qty: qty,
+      orderId: orderId,
+      orderNo: o == null ? null : orderNo(o),
+      customerName: o?['customerName'] as String?,
+      note: '$reason${reorder ? ' · нужна замена' : ''}',
+    );
+        });
 
   static String logPurchase({
     required String act,
@@ -1572,4 +1744,12 @@ class Repo {
     if (id.length > 1400) return;
     _fire(col('translations').doc(id).set({'src': src, 'lang': lang, 'text': text, 'deleted': false}));
   }
+}
+
+/// Пачка записей одной составной операции.
+class _Pack {
+  final WriteBatch b;
+  bool done = false;
+  final recalc = <String>{}; // наряды, чьи итоги пересчитать после записи пачки
+  _Pack(this.b);
 }

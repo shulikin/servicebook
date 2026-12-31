@@ -112,7 +112,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
     final note = TextEditingController();
     var method = 'cash';
     var invoiceId = '-';
-    double? d(String v) => double.tryParse(v.replaceAll(',', '.').replaceAll(' ', '').trim());
+    double? d(String v) => safeNum(v);
     final res = await showFormPage<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(

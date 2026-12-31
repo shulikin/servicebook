@@ -192,7 +192,6 @@ Future<bool> deleteInvoiceAsk(BuildContext context, AccData d, InvAudit a) async
     final ok = await showDialog<bool>(
         context: context, builder: (_) => _MovePayments(d: d, a: a, pays: pays, title: title, info: k.info));
     if (ok != true) return false;
-    await Repo.deleteInvoiceFull(a.id);
     await Future<void>.delayed(const Duration(milliseconds: 400));
     return true;
   }
@@ -568,16 +567,15 @@ class _MovePaymentsState extends State<_MovePayments> {
 
   Future<void> _apply() async {
     setState(() => _busy = true);
-    final from = invoiceNo(widget.a.inv);
-    for (final p in widget.pays) {
-      final id = p['id'] as String;
-      final to = _to[id]!;
-      await Repo.updatePayment(id, {'invoiceId': to.isEmpty ? null : to});
-      Repo.logChange('payment', id,
-          'Поступление ${fmtDate(p['date'] as String?)} на ${money(toD(p['amount']))} перенесено со счёта № $from ${_label(to)}');
-    }
+    // перенос и корзина — одной пачкой: при обрыве связи ничего не запишется наполовину
+    await Repo.movePaymentsAndTrash(
+      widget.a.id,
+      {for (final p in widget.pays) p['id'] as String: _to[p['id']]!.isEmpty ? null : _to[p['id']]},
+      label: (to) => _label(to ?? ''),
+    );
     if (mounted) Navigator.pop(context, true);
   }
+
 
   @override
   Widget build(BuildContext context) {

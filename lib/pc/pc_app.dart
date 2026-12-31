@@ -25,7 +25,7 @@ import 'acc_pages.dart';
 import 'admin_pages.dart';
 import 'supply_pages.dart';
 
-const pcVersion = '0.24';
+const pcVersion = '0.26';
 
 class PcApp extends StatelessWidget {
   const PcApp({super.key});
@@ -71,6 +71,14 @@ class _PcRootState extends State<PcRoot> {
   Role? _role;
   final _tab = {Role.repair: 0, Role.accountant: 0, Role.supply: 0, Role.admin: 0};
   Timer? _timer;
+  Timer? _pingTimer;
+  bool _online = true;
+
+  /// Проверка связи с базой каждые 15 секунд (в браузере нет копии базы, как на телефоне).
+  Future<void> _ping() async {
+    final ok = await Repo.ping();
+    if (mounted && ok != _online) setState(() => _online = ok);
+  }
   String? _photo;
   AccData? _d;
   Object? _err;
@@ -86,6 +94,7 @@ class _PcRootState extends State<PcRoot> {
   @override
   void dispose() {
     _timer?.cancel();
+    _pingTimer?.cancel();
     super.dispose();
   }
 
@@ -122,6 +131,7 @@ class _PcRootState extends State<PcRoot> {
       if (mounted && photo != null) setState(() => _photo = photo);
       await _sync();
       _timer = Timer.periodic(const Duration(minutes: 1), (_) => _sync());
+      _pingTimer = Timer.periodic(const Duration(seconds: 15), (_) => _ping());
     }
   }
 
@@ -228,12 +238,34 @@ class _PcRootState extends State<PcRoot> {
           const SizedBox(width: 12),
         ],
       ),
-      body: switch (role) {
-        Role.repair => _repair(),
-        Role.accountant => _accountant(),
-        Role.supply => _supply(),
-        Role.admin => _admin(),
-      },
+      body: Column(children: [
+        // нет связи с базой — видно сразу, а не после потерянной правки
+        if (!_online)
+          Material(
+            color: Theme.of(context).colorScheme.error,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(children: [
+                Icon(Icons.cloud_off, color: Colors.white),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Нет связи с базой. Изменения уйдут, когда связь вернётся, — не закрывайте и не обновляйте страницу.',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        Expanded(
+          child: switch (role) {
+            Role.repair => _repair(),
+            Role.accountant => _accountant(),
+            Role.supply => _supply(),
+            Role.admin => _admin(),
+          },
+        ),
+      ]),
     );
   }
 

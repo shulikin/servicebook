@@ -3,7 +3,7 @@
 # Запуск из папки servicebook:  bash deploy_server.sh
 set -e
 cd "$(dirname "$0")"
-HOST=aleksey@93.188.187.42
+HOST=${SB_HOST:-aleksey@93.188.187.42}   # свой сервер:  SB_HOST=user@host bash deploy_server.sh
 echo "== Сборка веб-версии"
 flutter build web -t lib/main_pc.dart --release
 echo "== Копирование на сервер"

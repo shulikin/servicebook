@@ -1,7 +1,7 @@
 name: servicebook
 description: ServiceBook — наряды-заказы сервисной службы, нормо-часы, подсказки ИИ.
 publish_to: 'none'
-version: 0.26.0+26
+version: 0.27.0+27
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

@@ -25,7 +25,7 @@ import 'acc_pages.dart';
 import 'admin_pages.dart';
 import 'supply_pages.dart';
 
-const pcVersion = '0.26';
+const pcVersion = '0.27';
 
 class PcApp extends StatelessWidget {
   const PcApp({super.key});

@@ -17,3 +17,5 @@ firebase-debug.log
 test_report.txt
 test_rules/node_modules/
 rules_report.txt
+*firebase-key*.json
+serviceAccount*.json

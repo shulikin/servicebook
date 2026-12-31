@@ -239,7 +239,7 @@ class SettingsScreen extends StatelessWidget {
             ),
             const Padding(
               padding: EdgeInsets.all(20),
-              child: Text('ServiceBook 0.26 · облачная версия', textAlign: TextAlign.center),
+              child: Text('ServiceBook 0.27 · облачная версия', textAlign: TextAlign.center),
             ),
             ],
           ])),

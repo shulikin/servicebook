@@ -13,7 +13,8 @@ rsync -a --delete \
   --exclude .git --exclude .gitignore.local \
   --exclude android --exclude ios --exclude web --exclude linux --exclude macos --exclude windows \
   --exclude build --exclude .dart_tool --exclude .idea --exclude .vscode --exclude .firebase \
-  --exclude lib/firebase_options.dart --exclude test_report.txt --exclude pubspec.lock \
+  --exclude lib/firebase_options.dart --exclude test_report.txt --exclude rules_report.txt --exclude pubspec.lock \
+  --exclude test_rules/node_modules \
   --exclude .flutter-plugins --exclude .flutter-plugins-dependencies \
   "$src"/ ./
 rm -rf "$tmp"

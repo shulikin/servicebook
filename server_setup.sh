@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Один раз на сервере (ssh aleksey@93.188.187.42):  bash server_setup.sh
-# Папка для веб-версии, Caddy отдаёт её на servicebook.shulikin.com, ключ для GitHub.
+# Папка для веб-версии; Caddy отдаёт её на servicebook.shulikin.com с HTTPS.
 set -e
-DOMAIN=servicebook.shulikin.com
+DOMAIN=${SB_DOMAIN:-servicebook.shulikin.com}   # свой домен:  SB_DOMAIN=app.example.com bash server_setup.sh
 DIR=/var/www/servicebook
 
 echo "== Папка $DIR"
@@ -27,25 +27,6 @@ CADDY
 sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo systemctl reload caddy
 
-echo "== Ключ для GitHub"
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
-[ -f ~/.ssh/github_deploy ] || ssh-keygen -q -t ed25519 -N '' -C github-deploy -f ~/.ssh/github_deploy
-grep -q "$(cut -d' ' -f2 ~/.ssh/github_deploy.pub)" ~/.ssh/authorized_keys 2>/dev/null ||
-  echo "restrict $(cat ~/.ssh/github_deploy.pub)" >> ~/.ssh/authorized_keys
-chmod 600 ~/.ssh/authorized_keys
 command -v rsync >/dev/null || sudo apt-get install -y rsync
-
-IP=$(curl -s -4 ifconfig.me || hostname -I | cut -d' ' -f1)
 echo
-echo "================ В GitHub → Settings → Secrets and variables → Actions ================"
-echo
-echo "DEPLOY_HOST:"
-echo "$IP"
-echo
-echo "DEPLOY_KNOWN_HOSTS:"
-echo "$IP $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
-echo
-echo "DEPLOY_KEY (всё вместе с строками BEGIN и END):"
-cat ~/.ssh/github_deploy
-echo
-echo "Готово. Проверка: https://$DOMAIN"
+echo "Готово. Веб-версию выкладывать с компьютера:  bash deploy_server.sh   Проверка: https://$DOMAIN"
